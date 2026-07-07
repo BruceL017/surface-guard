@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Surface Guard Options</title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <main class="page">
+      <header class="page__header">
+        <div>
+          <p class="eyebrow">Surface Guard</p>
+          <h1>Options</h1>
+        </div>
+        <div class="state" aria-live="polite">
+          <span>Protection</span>
+          <strong id="protectionStatus">Off</strong>
+        </div>
+      </header>
+
+      <p class="intro">
+        Surface Guard reduces selected browser fingerprint surfaces for privacy research after you turn it on.
+        It does not provide anonymity, and websites may still measure browser behavior. It does not change account,
+        payment, or platform rules.
+      </p>
+
+      <section class="panel" aria-labelledby="permissionHeading">
+        <div class="panel__heading">
+          <div>
+            <h2 id="permissionHeading">Host Access</h2>
+            <p>Allow the extension to run only after you grant optional access.</p>
+          </div>
+          <strong id="hostAccessStatus">Not granted</strong>
+        </div>
+        <div class="actions">
+          <button id="requestHostAccess" type="button">Request host access</button>
+          <button id="revokeHostAccess" class="button-secondary" type="button">Revoke host access</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="protectionHeading">
+        <div class="toggle-row">
+          <div>
+            <h2 id="protectionHeading">Protection</h2>
+            <p>When enabled, the extension can apply the compatibility protection mode on allowed sites.</p>
+          </div>
+          <label class="switch">
+            <input id="enableProtection" type="checkbox" />
+            <span>Enable</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="exclusionsHeading">
+        <div class="panel__heading">
+          <div>
+            <h2 id="exclusionsHeading">Excluded Sites</h2>
+            <p>Origins in this list are left unchanged after refresh.</p>
+          </div>
+        </div>
+        <form id="exclusionForm" class="origin-form">
+          <label for="originInput">Site origin</label>
+          <div>
+            <input id="originInput" type="url" placeholder="https://example.com" autocomplete="off" />
+            <button type="submit">Add</button>
+          </div>
+        </form>
+        <ul id="exclusionList" class="origin-list" aria-label="Excluded site origins"></ul>
+      </section>
+
+      <section class="panel" aria-labelledby="clearHeading">
+        <div class="panel__heading">
+          <div>
+            <h2 id="clearHeading">Local Settings</h2>
+            <p>Clear saved options on this device. Host access is managed separately above.</p>
+          </div>
+          <button id="clearSettings" class="button-danger" type="button">Clear</button>
+        </div>
+      </section>
+
+      <p id="message" class="message" role="status" aria-live="polite"></p>
+    </main>
+
+    <script type="module" src="./options.ts"></script>
+  </body>
+</html>

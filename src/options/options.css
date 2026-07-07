@@ -1,0 +1,261 @@
+:root {
+  color: #17201a;
+  background: #f6f7f4;
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-width: 320px;
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  min-height: 40px;
+  border: 1px solid #1f4f32;
+  border-radius: 6px;
+  padding: 0 14px;
+  color: #ffffff;
+  background: #1f4f32;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #183e28;
+}
+
+button:disabled {
+  border-color: #aeb7ae;
+  color: #6a746a;
+  background: #e2e7e1;
+  cursor: not-allowed;
+}
+
+input {
+  min-height: 40px;
+  border: 1px solid #b8c2b6;
+  border-radius: 6px;
+  padding: 0 12px;
+  color: #17201a;
+  background: #ffffff;
+}
+
+input:focus,
+button:focus-visible {
+  outline: 3px solid #a7d7b6;
+  outline-offset: 2px;
+}
+
+.page {
+  width: min(760px, calc(100vw - 32px));
+  margin: 32px auto;
+}
+
+.page__header,
+.panel__heading,
+.toggle-row,
+.actions,
+.origin-form div,
+.origin-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page__header {
+  margin-bottom: 16px;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: #526254;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+h1 {
+  margin-bottom: 0;
+  font-size: 2rem;
+  line-height: 1.1;
+}
+
+h2 {
+  margin-bottom: 6px;
+  font-size: 1rem;
+  line-height: 1.25;
+}
+
+p {
+  color: #526254;
+  line-height: 1.5;
+}
+
+.intro {
+  max-width: 660px;
+  margin-bottom: 20px;
+}
+
+.state,
+#hostAccessStatus {
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #e7ece5;
+  color: #526254;
+  white-space: nowrap;
+}
+
+.state {
+  display: grid;
+  gap: 2px;
+  min-width: 128px;
+}
+
+.state span {
+  font-size: 0.78rem;
+}
+
+.state strong,
+#hostAccessStatus {
+  color: #17201a;
+}
+
+.panel {
+  margin-top: 12px;
+  border: 1px solid #d3dbd0;
+  border-radius: 8px;
+  padding: 18px;
+  background: #ffffff;
+}
+
+.panel p {
+  margin-bottom: 0;
+}
+
+.actions {
+  justify-content: flex-start;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.button-secondary {
+  border-color: #b8c2b6;
+  color: #17201a;
+  background: #ffffff;
+}
+
+.button-secondary:hover {
+  background: #edf1eb;
+}
+
+.button-danger {
+  border-color: #8d342d;
+  background: #8d342d;
+}
+
+.button-danger:hover {
+  background: #702821;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #17201a;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.switch input {
+  width: 20px;
+  min-height: 20px;
+  accent-color: #1f4f32;
+}
+
+.origin-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.origin-form label {
+  color: #526254;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.origin-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.origin-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.origin-list li {
+  min-height: 44px;
+  border: 1px solid #e0e6dd;
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: #f9faf8;
+}
+
+.origin-list span {
+  overflow-wrap: anywhere;
+}
+
+.origin-list button {
+  min-height: 32px;
+}
+
+.empty {
+  color: #6a746a;
+}
+
+.message {
+  min-height: 24px;
+  margin: 16px 0 0;
+}
+
+.is-on .state {
+  background: #dff1e5;
+}
+
+@media (max-width: 620px) {
+  .page__header,
+  .panel__heading,
+  .toggle-row,
+  .origin-form div {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .state,
+  #hostAccessStatus,
+  button {
+    width: 100%;
+  }
+}

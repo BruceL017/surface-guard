@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Canvas Fingerprint Probe</title>
+  </head>
+  <body>
+    <canvas id="probe-canvas" width="64" height="32" hidden></canvas>
+    <script>
+      function drawFingerprintCanvas() {
+        const canvas = document.querySelector("#probe-canvas");
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "#f60";
+        context.fillRect(0, 0, 16, 16);
+        context.fillStyle = "#069";
+        context.font = "11px serif";
+        context.fillText("FG canvas probe", 2, 20);
+        context.globalCompositeOperation = "multiply";
+        context.fillStyle = "rgba(80, 180, 120, 0.75)";
+        context.fillRect(8, 8, 40, 12);
+        context.globalCompositeOperation = "source-over";
+        return { canvas, context };
+      }
+
+      window.__fgProbe = {
+        "canvas.getImageData.small": () => {
+          const { context } = drawFingerprintCanvas();
+          return Array.from(context.getImageData(0, 0, 64, 32).data);
+        },
+        "canvas.toDataURL.small": () => {
+          const { canvas } = drawFingerprintCanvas();
+          return canvas.toDataURL("image/png");
+        }
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Bad Broad Manifest",
+  "version": "0.0.0",
+  "permissions": ["storage", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "options_page": "options/index.html",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/main-world.js"]
+    }
+  ]
+}

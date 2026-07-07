@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Surface Guard",
+  "version": "0.0.0",
+  "description": "Privacy research extension for defensive fingerprint reduction.",
+  "permissions": ["storage", "scripting"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "options_page": "options/index.html"
+}

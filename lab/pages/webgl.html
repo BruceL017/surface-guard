@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>WebGL Fingerprint Probe</title>
+  </head>
+  <body>
+    <canvas id="probe-webgl" width="64" height="32" hidden></canvas>
+    <script>
+      function getProbeContext() {
+        const canvas = document.querySelector("#probe-webgl");
+        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+        if (!gl) {
+          return null;
+        }
+        return gl;
+      }
+
+      window.__fgProbe = {
+        "webgl.debugRendererInfo": () => {
+          const gl = getProbeContext();
+          if (!gl) {
+            return { supported: false };
+          }
+
+          const extension = gl.getExtension("WEBGL_debug_renderer_info");
+          if (!extension) {
+            return { supported: true, hasDebugRendererInfo: false };
+          }
+
+          return {
+            supported: true,
+            hasDebugRendererInfo: true,
+            vendor: gl.getParameter(extension.UNMASKED_VENDOR_WEBGL),
+            renderer: gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
+          };
+        },
+        "webgl.readPixels.small": () => {
+          const gl = getProbeContext();
+          if (!gl) {
+            return { supported: false };
+          }
+
+          const pixels = new Uint8Array(64 * 32 * 4);
+          gl.clearColor(0.2, 0.4, 0.6, 1);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.readPixels(0, 0, 64, 32, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          return { supported: true, pixels: Array.from(pixels) };
+        }
+      };
+    </script>
+  </body>
+</html>
