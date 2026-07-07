@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkManifestText,
+  runReleaseArtifactGate,
   runSecurityGate,
   scanSourceText
 } from "../../lab/security/static-rules";
@@ -78,6 +79,26 @@ describe("source security fixtures", () => {
     );
   });
 
+  it("rejects image and CSS URL exfil sinks", () => {
+    expect(ids(scanSourceText("new Image().src = 'https://collector.example/p';", "bad.ts"))).toContain(
+      "source.network-exfil"
+    );
+    expect(ids(scanSourceText(".x { background-image: url(https://collector.example/p); }", "bad.css"))).toContain(
+      "source.network-exfil"
+    );
+  });
+
+  it("rejects page storage, URL, broad DOM, and console secret exposure", () => {
+    const source = `
+      localStorage.setItem("surfaceGuardSeed", seed);
+      history.replaceState(null, "", "#policy=" + policy);
+      document.body.textContent = salt;
+      console.debug(policy);
+    `;
+
+    expect(ids(scanSourceText(source, "bad.ts"))).toContain("source.secret-boundary");
+  });
+
   it("rejects network APIs with variable URLs", () => {
     expect(ids(scanSourceText(readFixture("bad-network-variable-url.ts"), "bad-network-variable-url.ts"))).toContain(
       "source.network-exfil"
@@ -100,5 +121,28 @@ describe("source security fixtures", () => {
     expect(ids(scanSourceText(readFixture("bad-network-xhr-open.ts"), "bad-network-xhr-open.ts"))).toContain(
       "source.network-exfil"
     );
+  });
+});
+
+describe("release artifact security gate", () => {
+  it("passes the current release artifacts", () => {
+    expect(runReleaseArtifactGate(root)).toEqual([]);
+  });
+
+  it("rejects sourcemaps and source map references in release artifacts", () => {
+    const fixtureRoot = resolve(root, "test-results/release-gate-fixture");
+
+    rmSync(fixtureRoot, { force: true, recursive: true });
+    mkdirSync(resolve(fixtureRoot, "dist"), { recursive: true });
+    writeFileSync(resolve(fixtureRoot, "dist/content.js"), "console.log('ok')\n//# sourceMappingURL=content.js.map\n");
+    writeFileSync(resolve(fixtureRoot, "dist/content.js.map"), "{}");
+
+    try {
+      expect(ids(runReleaseArtifactGate(fixtureRoot))).toEqual(
+        expect.arrayContaining(["release.sourcemap", "release.sourcemap-reference"])
+      );
+    } finally {
+      rmSync(fixtureRoot, { force: true, recursive: true });
+    }
   });
 });

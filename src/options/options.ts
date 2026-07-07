@@ -3,12 +3,16 @@ import {
   normalizeStoredPolicy as normalizePolicy,
   normalizeStoredPolicyWithReason,
 } from "../policy/policy-engine";
-import { originToMatchPattern, parseHttpOrigin } from "../policy/origin";
+import { originToMatchPattern, parseHttpOrigin, parseSupportedSiteOrigin } from "../policy/origin";
 import type { PolicyResetReason, StoredPolicy } from "../policy/policy-types";
-import { POLICY_STORAGE_KEY, SYNC_MESSAGE_TYPE } from "../shared/constants";
+import {
+  MAIN_WORLD_HEALTH_STORAGE_KEY,
+  POLICY_STORAGE_KEY,
+  SYNC_MESSAGE_TYPE,
+} from "../shared/constants";
 
 export type { StoredPolicy } from "../policy/policy-types";
-export { POLICY_STORAGE_KEY, parseHttpOrigin };
+export { POLICY_STORAGE_KEY, parseHttpOrigin, parseSupportedSiteOrigin };
 
 interface ChromeApi {
   permissions?: {
@@ -42,6 +46,11 @@ interface ReadPolicyResult {
   resetReason: PolicyResetReason | null;
 }
 
+interface MainWorldHealthStatus {
+  ok: boolean;
+  origin: string;
+}
+
 interface SyncRegistrationResponse {
   ok: boolean;
   error?: string;
@@ -56,6 +65,7 @@ export interface PolicySaveQueue {
   current(): StoredPolicy;
   setCurrent(next: StoredPolicy): void;
   enqueue(update: (current: StoredPolicy) => StoredPolicy): Promise<boolean>;
+  clear(update: () => Promise<boolean>, next: StoredPolicy): Promise<boolean>;
 }
 
 export function defaultStoredPolicy(): StoredPolicy {
@@ -151,6 +161,23 @@ export function createPolicySaveQueue(
         () => undefined
       );
       return result;
+    },
+    clear(update, next) {
+      const run = async () => {
+        const saved = await update();
+        if (saved) {
+          current = next;
+        }
+
+        return saved;
+      };
+
+      const result = chain.then(run, run);
+      chain = result.then(
+        () => undefined,
+        () => undefined
+      );
+      return result;
     }
   };
 }
@@ -167,6 +194,7 @@ export function addProtectedOrigin(current: StoredPolicy, origin: string): Store
 
   return {
     ...current,
+    excludedOrigins: current.excludedOrigins.filter((entry) => entry !== origin),
     protectedOrigins,
     mode: protectedOrigins.length > 0 ? "per-site" : "off"
   };
@@ -183,6 +211,10 @@ export function removeProtectedOrigin(current: StoredPolicy, origin: string): St
 }
 
 export function addExcludedOrigin(current: StoredPolicy, origin: string): StoredPolicy {
+  if (current.protectedOrigins.includes(origin)) {
+    return current;
+  }
+
   return {
     ...current,
     excludedOrigins: uniqueOrigins([...current.excludedOrigins, origin])
@@ -210,6 +242,7 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
   const message = requiredElement<HTMLElement>(doc, "#message");
 
   const readResult = await readStoredPolicy(api);
+  const healthStatus = await readMainWorldHealthStatus(api);
   const saveQueue = createPolicySaveQueue(readResult.policy, async (next) => writeStoredPolicy(api, next));
   let current = saveQueue.current();
   let protectedSitePermissionsGranted = await hasProtectedSitePermissions(api, current.protectedOrigins);
@@ -274,9 +307,9 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
   protectedSiteForm.addEventListener("submit", (event) => {
     event.preventDefault();
     void (async () => {
-      const origin = parseHttpOrigin(protectedOriginInput.value);
+      const origin = parseSupportedSiteOrigin(protectedOriginInput.value);
       if (origin === null) {
-        showMessage("Enter a full http or https URL.");
+        showMessage("Enter a full http or https URL without a custom port.");
         return;
       }
 
@@ -307,10 +340,12 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
     void (async () => {
       const origin = target.value;
       if (await save((latest) => removeProtectedOrigin(latest, origin))) {
-        await removeOriginPermission(api, origin);
+        const removed = await removeOriginPermission(api, origin);
         protectedSitePermissionsGranted = await hasProtectedSitePermissions(api, current.protectedOrigins);
-        if (!registrationError) {
-          showMessage(`Protected site removed. ${OPEN_PAGES_REFRESH_MESSAGE}`);
+        if (!removed) {
+          showMessage("Protected site removed from settings, but Chrome did not revoke site permission.");
+        } else if (!registrationError) {
+          showMessage(`Protected site removed and permission revoked. ${OPEN_PAGES_REFRESH_MESSAGE}`);
         }
         render();
       }
@@ -320,9 +355,9 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
   exclusionForm.addEventListener("submit", (event) => {
     event.preventDefault();
     void (async () => {
-      const origin = parseHttpOrigin(originInput.value);
+      const origin = parseSupportedSiteOrigin(originInput.value);
       if (origin === null) {
-        showMessage("Enter a full http or https URL.");
+        showMessage("Enter a full http or https URL without a custom port.");
         return;
       }
 
@@ -345,16 +380,21 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
     void (async () => {
       isSaving = true;
       render();
-      const cleared = await clearLocalSettings(api);
+      const originsToRevoke = current.protectedOrigins;
+      const cleared = await saveQueue.clear(() => clearLocalSettings(api), defaultStoredPolicy());
       if (cleared) {
-        saveQueue.setCurrent(defaultStoredPolicy());
+        const permissionsRevoked = await removeOriginPermissions(api, originsToRevoke);
         current = saveQueue.current();
         const syncResult = await notifySettingsChanged(api);
         registrationError = !syncResult.ok;
         protectedSitePermissionsGranted = false;
-        showMessage(syncResult.ok
-          ? `Local settings cleared. ${OPEN_PAGES_REFRESH_MESSAGE}`
-          : `Local settings cleared, but protection registration failed: ${syncResult.error ?? "Registration sync failed."}`);
+        if (!permissionsRevoked) {
+          showMessage("Local settings cleared, but Chrome did not revoke all site permissions.");
+        } else {
+          showMessage(syncResult.ok
+            ? `Local settings cleared and permissions revoked. ${OPEN_PAGES_REFRESH_MESSAGE}`
+            : `Local settings cleared, but protection registration failed: ${syncResult.error ?? "Registration sync failed."}`);
+        }
       } else {
         registrationError = true;
         showMessage("Local settings could not be cleared in this browser context.");
@@ -366,6 +406,8 @@ export async function mountOptionsPage(doc: Document = document, api: ChromeApi 
 
   if (resetMessage !== "") {
     showMessage(`${resetMessage} ${OPEN_PAGES_REFRESH_MESSAGE}`);
+  } else if (healthStatus?.ok === false) {
+    showMessage(`Protection health check failed${healthStatus.origin ? ` on ${healthStatus.origin}` : ""}. ${OPEN_PAGES_REFRESH_MESSAGE}`);
   }
 
   render();
@@ -407,6 +449,8 @@ function renderOriginList(doc: Document, list: HTMLUListElement, origins: string
     removeButton.type = "button";
     removeButton.className = "button-secondary";
     removeButton.value = origin;
+    removeButton.disabled = false;
+    removeButton.setAttribute("aria-label", `Remove ${origin}`);
     removeButton.textContent = "Remove";
 
     item.append(label, removeButton);
@@ -457,6 +501,29 @@ async function writeStoredPolicy(api: ChromeApi | null, next: StoredPolicy): Pro
   });
 }
 
+async function readMainWorldHealthStatus(api: ChromeApi | null): Promise<MainWorldHealthStatus | null> {
+  const storage = api?.storage?.local;
+  if (!storage) {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    storage.get(MAIN_WORLD_HEALTH_STORAGE_KEY, (items) => {
+      const value = items[MAIN_WORLD_HEALTH_STORAGE_KEY];
+      if (!value || typeof value !== "object") {
+        resolve(null);
+        return;
+      }
+
+      const candidate = value as Partial<MainWorldHealthStatus>;
+      resolve({
+        ok: candidate.ok === true,
+        origin: typeof candidate.origin === "string" ? candidate.origin : "",
+      });
+    });
+  });
+}
+
 async function clearLocalSettings(api: ChromeApi | null): Promise<boolean> {
   const storage = api?.storage?.local;
   if (!storage) {
@@ -490,6 +557,14 @@ export async function requestOriginPermission(api: ChromeApi | null, origin: str
 
 export async function removeOriginPermission(api: ChromeApi | null, origin: string): Promise<boolean> {
   return permissionAction(api, "remove", [origin]);
+}
+
+async function removeOriginPermissions(api: ChromeApi | null, origins: string[]): Promise<boolean> {
+  if (origins.length === 0) {
+    return true;
+  }
+
+  return permissionAction(api, "remove", origins);
 }
 
 async function permissionAction(

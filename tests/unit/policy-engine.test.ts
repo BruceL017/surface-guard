@@ -116,6 +116,40 @@ describe("policy engine", () => {
     ).toEqual({ enabled: false, mode: "off", origin: null });
   });
 
+  it("uses an explicit document origin for inherited-origin frame URLs", () => {
+    const policy = {
+      schemaVersion: 2,
+      excludedOrigins: [],
+      protectedOrigins: ["https://example.com"],
+      mode: "per-site",
+    };
+
+    expect(evaluatePolicyForUrl(policy, "about:blank", "https://example.com/page")).toEqual({
+      enabled: true,
+      mode: "per-site",
+      origin: "https://example.com",
+    });
+    expect(evaluatePolicyForUrl(policy, "blob:https://example.com/id")).toEqual({
+      enabled: true,
+      mode: "per-site",
+      origin: "https://example.com",
+    });
+  });
+
+  it("resets unimplemented global research mode instead of treating it as valid off state", () => {
+    expect(
+      normalizeStoredPolicyWithReason({
+        schemaVersion: 2,
+        excludedOrigins: [],
+        protectedOrigins: ["https://example.com"],
+        mode: "global-research",
+      }),
+    ).toEqual({
+      policy: OFF_POLICY,
+      resetReason: "invalid-mode",
+    });
+  });
+
   it("uses exact origin exclusions instead of eTLD+1 grouping", () => {
     const policy = normalizeStoredPolicy({
       schemaVersion: 2,
@@ -157,7 +191,8 @@ describe("policy engine", () => {
 
   it("converts origins to concrete content-script match patterns", () => {
     expect(originToMatchPattern("https://Example.COM/path")).toBe("https://example.com/*");
-    expect(originToMatchPattern("http://localhost:5173/page")).toBe("http://localhost:5173/*");
+    expect(originToMatchPattern("http://localhost/page")).toBe("http://localhost/*");
+    expect(originToMatchPattern("http://localhost:5173/page")).toBeNull();
     expect(originToMatchPattern("file:///tmp/page.html")).toBeNull();
   });
 });

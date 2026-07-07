@@ -3,6 +3,7 @@
   "name": "Surface Guard",
   "version": "0.0.0",
   "description": "Privacy research extension for defensive fingerprint reduction.",
+  "minimum_chrome_version": "119",
   "permissions": ["storage", "scripting"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": {

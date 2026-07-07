@@ -22,10 +22,10 @@ export function isFingerprintLikeCanvas(input: CanvasGuardInput): boolean {
   const area = input.width * input.height;
 
   if (!input.visible) {
-    return !isLikelyExportBuffer(input.width, input.height, area);
+    return true;
   }
 
-  return area <= MIN_FINGERPRINT_AREA;
+  return area <= MIN_FINGERPRINT_AREA || isLikelyExportBuffer(input.width, input.height, area);
 }
 
 function isLikelyExportBuffer(width: number, height: number, area: number): boolean {

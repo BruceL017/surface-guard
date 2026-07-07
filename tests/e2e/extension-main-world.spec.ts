@@ -155,7 +155,7 @@ test.describe("extension boundaries and main-world behavior", () => {
       expect((webglResult.readPixels as { pixels: number[] }).pixels.every((pixel) => pixel === 0)).toBe(true);
 
       const otherPage = await context.newPage();
-      await otherPage.goto(`${otherLab.origin}/canvas.html?real-extension=1`);
+      await otherPage.goto(`${otherLab.origin.replace("127.0.0.1", "localhost")}/canvas.html?real-extension=1`);
       const unprotectedResult = await otherPage.evaluate(() => {
         const probe = (globalThis as unknown as {
           __fgProbe: Record<string, () => unknown>;
@@ -339,7 +339,7 @@ async function enableProtectionPolicy(context: BrowserContext, serviceWorker: Wo
           }
         });
       }),
-      { key: policyStorageKey, protectedOrigin: origin }
+      { key: policyStorageKey, protectedOrigin: originWithoutPort(origin) }
     );
 
     const response = await optionsPage.evaluate(
@@ -359,11 +359,18 @@ async function enableProtectionPolicy(context: BrowserContext, serviceWorker: Wo
 async function expectRealMainWorldRegistration(serviceWorker: Worker, origin: string): Promise<void> {
   await expect.poll(
     async () => serviceWorker.evaluate(
-      async (id) => chrome.scripting.getRegisteredContentScripts({ ids: [id] }),
-      contentScriptId
+      async (ids) => chrome.scripting.getRegisteredContentScripts({ ids }),
+      [contentScriptId, "surface-guard-isolated-health"]
     ),
     { timeout: 10_000 }
   ).toEqual([
+    expect.objectContaining({
+      id: "surface-guard-isolated-health",
+      js: ["content/isolated-health.js"],
+      matches: [originToMatchPattern(origin)],
+      world: "ISOLATED",
+      runAt: "document_start"
+    }),
     expect.objectContaining({
       id: contentScriptId,
       js: ["content/main-world.js"],
@@ -419,5 +426,10 @@ async function revokeHostAccess(
 function originToMatchPattern(originInput: string): string {
   const origin = new URL(originInput).origin;
   const url = new URL(origin);
-  return `${url.protocol}//${url.host}/*`;
+  return `${url.protocol}//${url.hostname}/*`;
+}
+
+function originWithoutPort(originInput: string): string {
+  const url = new URL(originInput);
+  return `${url.protocol}//${url.hostname}`;
 }

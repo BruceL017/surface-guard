@@ -19,6 +19,7 @@ const forbiddenPermissions = [
 ];
 
 const sourceExtensions = new Set([
+  ".css",
   ".cjs",
   ".html",
   ".js",
@@ -144,6 +145,15 @@ export function scanSourceText(text: string, file: string): SecurityFinding[] {
     findings.push(finding("source.dom-secret", file, "Seed, salt, and policy data must not cross into page DOM/window state."));
   }
 
+  if (/\b(?:localStorage|sessionStorage)\s*\.[^;\n]*(?:seed|salt|policy)/i.test(text)
+    || /\b(?:location\.(?:hash|href|search)\s*=|history\.(?:pushState|replaceState)\s*\()[^;\n]*(?:seed|salt|policy)/i.test(text)
+    || /\b(?:textContent|innerText|innerHTML|outerHTML)\s*=\s*[^;\n]*(?:seed|salt|policy)/i.test(text)
+    || /\bconsole\.(?:debug|log|info|warn|error)\s*\([^)]*(?:seed|salt|policy)/i.test(text)
+    || /\bpostMessage\s*\([^)]*(?:seed|salt|policy)/i.test(text)
+    || /\baddEventListener\s*\(\s*["']message["'][^)]*(?:seed|salt|policy)/i.test(text)) {
+    findings.push(finding("source.secret-boundary", file, "Seed, salt, and policy data must not cross page storage, URLs, messages, broad DOM text, or console sinks."));
+  }
+
   if (/\b(?:import|importScripts)\s*\(\s*["']https?:\/\//i.test(text)
     || /<script\b[^>]*\bsrc\s*=\s*["']https?:\/\//i.test(text)) {
     findings.push(finding("source.remote-script", file, "Remote runtime scripts are forbidden."));
@@ -158,8 +168,41 @@ export function scanSourceText(text: string, file: string): SecurityFinding[] {
     || /\bnew\s+(?:WebSocket|EventSource)\s*\(/i.test(text)
     || /\bnew\s+XMLHttpRequest\s*\(/i.test(text)
     || /\bXMLHttpRequest\s*\.\s*prototype\s*\.\s*open\s*\(/i.test(text)
-    || /\.\s*open\s*\(\s*["'](?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)["']/i.test(text)) {
+    || /\.\s*open\s*\(\s*["'](?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)["']/i.test(text)
+    || /\bnew\s+Image\s*\([^)]*\)\s*\.\s*src\s*=/i.test(text)
+    || /\b(?:src|href)\s*=\s*["'`]https?:\/\//i.test(text)
+    || /\burl\s*\(\s*["']?https?:\/\//i.test(text)) {
     findings.push(finding("source.network-exfil", file, "External network APIs are forbidden in runtime source."));
+  }
+
+  return findings;
+}
+
+export function runReleaseArtifactGate(root: string): SecurityFinding[] {
+  const findings: SecurityFinding[] = [];
+  const distRoot = join(root, "dist");
+
+  if (!existsSync(distRoot)) {
+    return findings;
+  }
+
+  for (const file of collectFiles(distRoot)) {
+    const relativeFile = `dist/${relative(distRoot, file)}`;
+
+    if (file.endsWith(".map")) {
+      findings.push(finding("release.sourcemap", relativeFile, "Release artifacts must not include sourcemaps."));
+      continue;
+    }
+
+    if (!sourceExtensions.has(file.slice(file.lastIndexOf(".")))) {
+      continue;
+    }
+
+    const text = readFileSync(file, "utf8");
+    if (/sourceMappingURL=/i.test(text)) {
+      findings.push(finding("release.sourcemap-reference", relativeFile, "Release artifacts must not reference sourcemaps."));
+    }
+    findings.push(...scanSourceText(text, relativeFile));
   }
 
   return findings;
@@ -243,4 +286,25 @@ function collectSourceFiles(root: string): string[] {
       }
     }
   }
+}
+
+function collectFiles(root: string): string[] {
+  const files: string[] = [];
+
+  const walkAbsolute = (directory: string) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const absolutePath = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        walkAbsolute(absolutePath);
+        continue;
+      }
+
+      if (entry.isFile()) {
+        files.push(absolutePath);
+      }
+    }
+  };
+
+  walkAbsolute(root);
+  return files;
 }

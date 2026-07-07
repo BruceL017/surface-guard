@@ -1,4 +1,4 @@
-export type ProtectionMode = "off" | "per-site" | "global-research";
+export type ProtectionMode = "off" | "per-site";
 
 export interface StoredPolicy {
   schemaVersion: 2;

@@ -1,6 +1,6 @@
 import { POLICY_STORAGE_KEY } from "../shared/constants";
 import { readStorageValue, type StorageArea } from "../shared/storage";
-import { parseHttpOrigin } from "./origin";
+import { parseDocumentOrigin, parseHttpOrigin } from "./origin";
 import type {
   NormalizedStoredPolicy,
   PolicyDecision,
@@ -24,7 +24,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isProtectionMode(value: unknown): value is StoredPolicy["mode"] {
-  return value === "off" || value === "per-site" || value === "global-research";
+  return value === "off" || value === "per-site";
 }
 
 export function normalizeStoredPolicy(value: unknown): StoredPolicy {
@@ -90,9 +90,10 @@ export function isPolicyActive(policy: StoredPolicy): boolean {
 export function evaluatePolicyForUrl(
   storedPolicy: unknown,
   urlInput: string,
+  inheritedOriginInput?: string,
 ): PolicyDecision {
   const policy = normalizeStoredPolicy(storedPolicy);
-  const origin = parseHttpOrigin(urlInput);
+  const origin = parseDocumentOrigin(urlInput, inheritedOriginInput);
 
   if (origin === null || !isPolicyActive(policy)) {
     return { enabled: false, mode: "off", origin };

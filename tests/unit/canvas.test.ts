@@ -107,6 +107,25 @@ class TestContext2D {
   }
 }
 
+class TestImageData {
+  public readonly data: Uint8ClampedArray | Float32Array;
+  public readonly colorSpace: PredefinedColorSpace;
+
+  constructor(
+    data: Uint8ClampedArray | Float32Array,
+    public readonly width: number,
+    public readonly height: number,
+    settings: ImageDataSettings = {}
+  ) {
+    if ((settings as { pixelFormat?: string }).pixelFormat === "rgba-float16" && !(data instanceof Float32Array)) {
+      throw new DOMException("Float16 ImageData requires float data", "InvalidStateError");
+    }
+
+    this.data = data;
+    this.colorSpace = settings.colorSpace ?? "srgb";
+  }
+}
+
 class TestOffscreenContext2D {
   public constructor(public readonly canvas: OffscreenCanvas) {}
 
@@ -147,6 +166,7 @@ const nativeOffscreenCanvasRenderingContext2D = globalThis.OffscreenCanvasRender
 const nativeDocument = globalThis.document;
 const nativeGetComputedStyle = globalThis.getComputedStyle;
 const nativeBlob = globalThis.Blob;
+const nativeImageData = globalThis.ImageData;
 const nativeAtob = globalThis.atob;
 const nativeInnerWidth = globalThis.innerWidth;
 const nativeInnerHeight = globalThis.innerHeight;
@@ -194,6 +214,12 @@ function installTestEnvironment(): void {
     configurable: true,
     writable: true,
     value: TestBlob
+  });
+
+  Object.defineProperty(globalThis, "ImageData", {
+    configurable: true,
+    writable: true,
+    value: TestImageData
   });
 
   Object.defineProperty(globalThis, "atob", {
@@ -293,6 +319,12 @@ afterEach(() => {
     configurable: true,
     writable: true,
     value: nativeBlob
+  });
+
+  Object.defineProperty(globalThis, "ImageData", {
+    configurable: true,
+    writable: true,
+    value: nativeImageData
   });
 
   Object.defineProperty(globalThis, "atob", {
@@ -396,24 +428,101 @@ describe("installCanvasProtection", () => {
     expect(() => canvas.toBlob(() => undefined)).toThrow(DOMException);
   });
 
-  it("passes large visible canvases through to native implementations", async () => {
+  it("protects large visible export buffers", async () => {
     installTestEnvironment();
     await installCanvasProtection();
 
     const canvas = makeCanvas(800, 300);
     const context = canvas.getContext("2d") as unknown as TestContext2D;
 
-    expect(canvas.toDataURL()).toBe("data:image/png;base64,native-800x300");
-    expect([...context.getImageData(0, 0, 2, 2).data]).toEqual(new Array(2 * 2 * 4).fill(7));
+    expect(canvas.toDataURL()).not.toBe("data:image/png;base64,native-800x300");
+    expect([...context.getImageData(0, 0, 2, 2).data]).toEqual(new Array(2 * 2 * 4).fill(0));
   });
 
-  it("lets likely hidden export buffers pass through", async () => {
+  it("protects hidden export buffers instead of letting size opt out", async () => {
     installTestEnvironment();
     await installCanvasProtection();
 
     const canvas = makeCanvas(800, 600, true);
+    const context = canvas.getContext("2d") as unknown as TestContext2D;
 
-    expect(canvas.toDataURL()).toBe("data:image/png;base64,native-800x600");
+    expect(canvas.toDataURL()).toMatch(/^data:image\/png;base64,/);
+    expect(canvas.toDataURL()).not.toBe("data:image/png;base64,native-800x600");
+    expect([...context.getImageData(0, 0, 2, 2).data]).toEqual(new Array(2 * 2 * 4).fill(0));
+  });
+
+  it("does not rely on live canvas constructors for protection checks", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const canvas = makeCanvas(128, 64);
+    const context = canvas.getContext("2d") as unknown as TestContext2D;
+    Object.defineProperty(globalThis, "HTMLCanvasElement", {
+      configurable: true,
+      writable: true,
+      value: function ReplacedHTMLCanvasElement() {}
+    });
+
+    expect(canvas.toDataURL()).not.toBe("data:image/png;base64,native-128x64");
+    expect([...context.getImageData(0, 0, 2, 2).data]).toEqual(new Array(2 * 2 * 4).fill(0));
+  });
+
+  it("does not rely on live OffscreenCanvas constructors for protection checks", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const canvas = new OffscreenCanvas(512, 512);
+    Object.defineProperty(globalThis, "OffscreenCanvas", {
+      configurable: true,
+      writable: true,
+      value: function ReplacedOffscreenCanvas() {}
+    });
+
+    const blob = await canvas.convertToBlob({ type: "image/png" });
+
+    expect((blob as Blob & { parts: unknown[] }).parts[0]).not.toBe("native:512x512");
+  });
+
+  it("zeros native ImageData in place for non-uint8 pixel formats", async () => {
+    installTestEnvironment();
+    const nativeGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function getImageData(
+      this: TestContext2D,
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      settings?: ImageDataSettings
+    ): ImageData {
+      if ((settings as { pixelFormat?: string } | undefined)?.pixelFormat === "rgba-float16") {
+        return {
+          width: sw,
+          height: sh,
+          data: new Float32Array(sw * sh * 4).fill(0.5),
+          colorSpace: "srgb",
+        } as unknown as ImageData;
+      }
+
+      return nativeGetImageData.call(this, sx, sy, sw, sh, settings);
+    } as typeof CanvasRenderingContext2D.prototype.getImageData;
+    await installCanvasProtection();
+
+    const canvas = makeCanvas(128, 64);
+    const context = canvas.getContext("2d") as unknown as {
+      getImageData(sx: number, sy: number, sw: number, sh: number, settings?: ImageDataSettings): ImageData;
+    };
+
+    const imageData = context.getImageData(0, 0, 2, 2, { pixelFormat: "rgba-float16" } as ImageDataSettings);
+
+    expect(imageData.data).toBeInstanceOf(Float32Array);
+    expect([...imageData.data as unknown as Float32Array]).toEqual(new Array(2 * 2 * 4).fill(0));
+  });
+
+  it("preserves native toBlob callback validation", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    expect(() => makeCanvas(128, 64).toBlob(null as unknown as BlobCallback)).toThrow(TypeError);
   });
 
   it("protects offscreen 2D getImageData and convertToBlob", async () => {

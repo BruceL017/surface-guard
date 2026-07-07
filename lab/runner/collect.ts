@@ -370,7 +370,7 @@ async function enableProtectionPolicy(context: BrowserContext, serviceWorker: Wo
           }
         });
       }),
-      { key: policyStorageKey, protectedOrigin: origin }
+      { key: policyStorageKey, protectedOrigin: originWithoutPort(origin) }
     );
 
     const response = await optionsPage.evaluate(
@@ -428,7 +428,12 @@ async function waitForMainWorldRegistration(serviceWorker: Worker, origin: strin
 function originToMatchPattern(originInput: string): string {
   const origin = new URL(originInput).origin;
   const url = new URL(origin);
-  return `${url.protocol}//${url.host}/*`;
+  return `${url.protocol}//${url.hostname}/*`;
+}
+
+function originWithoutPort(originInput: string): string {
+  const url = new URL(originInput);
+  return `${url.protocol}//${url.hostname}`;
 }
 
 function localCommit(): string {

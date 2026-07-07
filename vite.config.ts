@@ -26,11 +26,13 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    sourcemap: true,
+    modulePreload: false,
+    sourcemap: false,
     rollupOptions: {
       input: {
         options: resolve(__dirname, "src/options/index.html"),
         "background/service-worker": resolve(__dirname, "src/background/service-worker.ts"),
+        "content/isolated-health": resolve(__dirname, "src/content/isolated-health.ts"),
         "content/main-world": resolve(__dirname, "src/content/main-world.ts")
       },
       output: {

@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { POLICY_STORAGE_KEY } from "../../src/shared/constants";
+import {
+  MAIN_WORLD_HEALTH_MESSAGE_TYPE,
+  MAIN_WORLD_HEALTH_STORAGE_KEY,
+  POLICY_STORAGE_KEY,
+} from "../../src/shared/constants";
 import {
   installServiceWorkerListeners,
   syncRegistrationFromStorage,
   type ServiceWorkerChromeApi,
 } from "../../src/background/service-worker";
-import { MAIN_WORLD_CONTENT_SCRIPT } from "../../src/background/content-registration";
+import {
+  ISOLATED_HEALTH_CONTENT_SCRIPT,
+  MAIN_WORLD_CONTENT_SCRIPT,
+} from "../../src/background/content-registration";
 import type { StoredPolicy } from "../../src/policy/policy-types";
 
 const protectedOrigin = "https://protected.example";
@@ -23,6 +30,13 @@ const offPolicy: StoredPolicy = {
   protectedOrigins: [],
   mode: "off",
 };
+
+function expectedScripts(matches: string[]) {
+  return [
+    { ...ISOLATED_HEALTH_CONTENT_SCRIPT, matches, excludeMatches: [] },
+    { ...MAIN_WORLD_CONTENT_SCRIPT, matches, excludeMatches: [] },
+  ];
+}
 
 function createEvent<T extends (...args: never[]) => void>() {
   const listeners: T[] = [];
@@ -60,6 +74,7 @@ function chromeApi(policy: unknown): ServiceWorkerChromeApi {
     storage: {
       local: {
         get: vi.fn().mockResolvedValue({ [POLICY_STORAGE_KEY]: policy }),
+        set: vi.fn().mockResolvedValue(undefined),
       },
       onChanged: onChanged.event,
     },
@@ -105,9 +120,27 @@ describe("background service worker registration sync", () => {
     await syncRegistrationFromStorage(chrome);
 
     expect(chrome.storage.local.get).toHaveBeenCalledWith(POLICY_STORAGE_KEY);
-    expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith([
-      { ...MAIN_WORLD_CONTENT_SCRIPT, matches: [protectedMatch], excludeMatches: [] },
-    ]);
+    expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith(expectedScripts([protectedMatch]));
+  });
+
+  it("acknowledges main-world health messages", () => {
+    const chrome = chromeApi(offPolicy);
+    const onMessage = createEvent<
+      (message: unknown, sender: unknown, sendResponse: (response?: { ok: boolean; error?: string }) => void) => true | void
+    >();
+    const sendResponse = vi.fn();
+    chrome.runtime = { onMessage: onMessage.event };
+
+    installServiceWorkerListeners(chrome);
+    onMessage.emit({ type: MAIN_WORLD_HEALTH_MESSAGE_TYPE, ok: false }, {}, sendResponse);
+
+    expect(sendResponse).toHaveBeenCalledWith({ ok: false });
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({
+      [MAIN_WORLD_HEALTH_STORAGE_KEY]: {
+        ok: false,
+        origin: "",
+      },
+    });
   });
 
   it("syncs again after policy storage changes", () => {
@@ -159,7 +192,7 @@ describe("background service worker registration sync", () => {
     chrome.scripting.getRegisteredContentScripts = vi
       .fn()
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: [protectedMatch], excludeMatches: [] }]);
+      .mockResolvedValueOnce(expectedScripts([protectedMatch]));
 
     const firstSync = syncRegistrationFromStorage(chrome);
     const secondSync = syncRegistrationFromStorage(chrome);
@@ -177,7 +210,7 @@ describe("background service worker registration sync", () => {
 
     expect(chrome.storage.local.get).toHaveBeenCalledTimes(2);
     expect(chrome.scripting.unregisterContentScripts).toHaveBeenCalledWith({
-      ids: ["surface-guard-main-world"],
+      ids: ["surface-guard-main-world", "surface-guard-isolated-health"],
     });
   });
 });

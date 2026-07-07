@@ -7,7 +7,8 @@ const samples = Number(argValue("--samples") ?? process.env.LAB_SAMPLES ?? "20")
 const port = Number(argValue("--port") ?? process.env.LAB_PORT ?? "17391");
 const extensionCompatibleBaseline = booleanFlag(
   "--extension-compatible",
-  "LAB_EXTENSION_COMPATIBLE_BASELINE"
+  "LAB_EXTENSION_COMPATIBLE_BASELINE",
+  true
 );
 
 const run = await collectLabRun({
@@ -35,11 +36,15 @@ function hasArg(name: string): boolean {
   return process.argv.includes(name);
 }
 
-function booleanFlag(argName: string, envName: string): boolean {
+function booleanFlag(argName: string, envName: string, defaultValue = false): boolean {
   const envValue = process.env[envName];
 
   if (hasArg(argName)) {
     return true;
+  }
+
+  if (envValue === undefined) {
+    return defaultValue;
   }
 
   return envValue === "1" || envValue === "true";

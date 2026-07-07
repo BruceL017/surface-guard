@@ -10,6 +10,13 @@ import type {
 import { stabilityRate, stableHash } from "./stability.ts";
 
 const worlds: ProbeWorld[] = ["main", "isolated"];
+const MIN_SAMPLE_COUNT = 2;
+const expectedProtectedHashes = new Map([
+  ["canvas.getImageData.small", "sha256:3be4126f233253cd4e8a140cea042a60102f54b82b2bbc00d32dea0ca4992f61"],
+  ["canvas.toDataURL.small", "sha256:7eddc95655c46e34491153058e08e7ad92b35ca83b1ed5f431ffea35b3bf9341"],
+  ["webgl.debugRendererInfo", "sha256:2f23153b8755d11f12592c7d93c59a116bedf28cbecb588b3e4239bcd37730f1"],
+  ["webgl.readPixels.small", "sha256:3be4126f233253cd4e8a140cea042a60102f54b82b2bbc00d32dea0ca4992f61"]
+]);
 
 export function buildLabReport(baseline: LabRunFile, withExtension: LabRunFile): LabReport {
   const metadataNotes = validateRunPair(baseline, withExtension);
@@ -67,7 +74,7 @@ function buildRow(
     expectedChanged,
     actualChanged,
     stabilityRate: stability,
-    notes: rowNotes(expectedChanged, actualChanged, stability, baselineSamples, withExtensionSamples, metadataNotes)
+    notes: rowNotes(probe, world, expectedChanged, actualChanged, baselineHash, withExtensionHash, stability, baselineSamples, withExtensionSamples, metadataNotes)
   };
 }
 
@@ -89,12 +96,16 @@ function sampleKey(sample: Pick<ProbeSample | ProbeDefinition, "surface" | "prob
 }
 
 function rowPasses(row: LabReportRow): boolean {
-  return row.expectedChanged === row.actualChanged && row.stabilityRate === 1;
+  return row.expectedChanged === row.actualChanged && row.stabilityRate === 1 && row.notes === "";
 }
 
 function rowNotes(
+  probe: ProbeDefinition,
+  world: ProbeWorld,
   expectedChanged: boolean,
   actualChanged: boolean,
+  baselineHash: string,
+  withExtensionHash: string,
   stability: number,
   baselineSamples: ProbeSample[],
   withExtensionSamples: ProbeSample[],
@@ -124,8 +135,16 @@ function rowNotes(
     notes.add("expected main-world change was not observed");
   }
 
+  if (expectedChanged && actualChanged && expectedProtectedHashes.get(probe.probe) !== withExtensionHash) {
+    notes.add("protected probe value did not match expected low-entropy output");
+  }
+
   if (!expectedChanged && actualChanged) {
     notes.add("isolated world changed unexpectedly");
+  }
+
+  if (world === "main" && baselineHash !== "missing" && supportChanged(baselineSamples, withExtensionSamples)) {
+    notes.add("support changed unexpectedly");
   }
 
   if (stability !== 1) {
@@ -137,6 +156,10 @@ function rowNotes(
 
 function validateRunPair(baseline: LabRunFile, withExtension: LabRunFile): string[] {
   const notes: string[] = [];
+
+  if (baseline.metadata.sampleCount < MIN_SAMPLE_COUNT || withExtension.metadata.sampleCount < MIN_SAMPLE_COUNT) {
+    notes.push(`metadata sampleCount below minimum ${MIN_SAMPLE_COUNT}`);
+  }
 
   if (baseline.metadata.kind !== "baseline") {
     notes.push(`baseline metadata kind mismatch: ${baseline.metadata.kind}`);
@@ -175,6 +198,15 @@ function validateRunPair(baseline: LabRunFile, withExtension: LabRunFile): strin
   notes.push(...validateActualSampleCounts("with-extension", withExtension));
 
   return notes;
+}
+
+function supportChanged(baselineSamples: ProbeSample[], withExtensionSamples: ProbeSample[]): boolean {
+  if (baselineSamples.length === 0 || withExtensionSamples.length === 0) {
+    return false;
+  }
+
+  return baselineSamples.some((sample) => sample.supported)
+    && withExtensionSamples.some((sample) => !sample.supported);
 }
 
 function probeSet(samples: ProbeSample[]): string[] {

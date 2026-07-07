@@ -35,8 +35,7 @@ describe("origin helpers", () => {
     expect(originToMatchPattern("https://Example.COM/path")).toBe(
       "https://example.com/*",
     );
-    expect(originToMatchPattern("http://localhost:3000/app")).toBe(
-      "http://localhost:3000/*",
-    );
+    expect(originToMatchPattern("http://localhost/app")).toBe("http://localhost/*");
+    expect(originToMatchPattern("http://localhost:3000/app")).toBeNull();
   });
 });

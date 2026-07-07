@@ -2,6 +2,7 @@ import { normalizeStoredPolicy } from "../policy/policy-engine";
 import { originToMatchPattern } from "../policy/origin";
 
 export const CONTENT_SCRIPT_ID = "surface-guard-main-world";
+export const HEALTH_CONTENT_SCRIPT_ID = "surface-guard-isolated-health";
 
 export interface RegisteredContentScript {
   id: string;
@@ -42,6 +43,16 @@ export const MAIN_WORLD_CONTENT_SCRIPT: RegisteredContentScript = {
   matchOriginAsFallback: true,
 };
 
+export const ISOLATED_HEALTH_CONTENT_SCRIPT: RegisteredContentScript = {
+  id: HEALTH_CONTENT_SCRIPT_ID,
+  js: ["content/isolated-health.js"],
+  matches: [],
+  world: "ISOLATED",
+  runAt: "document_start",
+  allFrames: true,
+  matchOriginAsFallback: true,
+};
+
 function sorted(values: string[] | undefined): string[] {
   return [...(values ?? [])].sort();
 }
@@ -58,15 +69,15 @@ function sameStringArray(left: string[] | undefined, right: string[] | undefined
 
 function hasRequiredRegistrationSettings(
   registered: RegisteredContentScript,
+  template: RegisteredContentScript,
 ): boolean {
   return (
-    registered.id === MAIN_WORLD_CONTENT_SCRIPT.id &&
-    sameStringArray(registered.js, MAIN_WORLD_CONTENT_SCRIPT.js) &&
-    registered.world === MAIN_WORLD_CONTENT_SCRIPT.world &&
-    registered.runAt === MAIN_WORLD_CONTENT_SCRIPT.runAt &&
-    registered.allFrames === MAIN_WORLD_CONTENT_SCRIPT.allFrames &&
-    registered.matchOriginAsFallback ===
-      MAIN_WORLD_CONTENT_SCRIPT.matchOriginAsFallback
+    registered.id === template.id &&
+    sameStringArray(registered.js, template.js) &&
+    registered.world === template.world &&
+    registered.runAt === template.runAt &&
+    registered.allFrames === template.allFrames &&
+    registered.matchOriginAsFallback === template.matchOriginAsFallback
   );
 }
 
@@ -114,30 +125,45 @@ function buildProtectedMatches(protectedOrigins: string[]): string[] | null {
   return [...new Set(matches)].sort();
 }
 
+async function filterGrantedMatches(
+  permissions: PermissionsApi,
+  matches: string[],
+): Promise<string[]> {
+  const grantedMatches: string[] = [];
+
+  for (const match of matches) {
+    if (await permissions.contains({ origins: [match] })) {
+      grantedMatches.push(match);
+    }
+  }
+
+  return grantedMatches;
+}
+
 async function unregisterIfRegistered(
   scripting: ScriptingApi,
   registeredScripts: RegisteredContentScript[],
 ): Promise<void> {
   if (registeredScripts.length > 0) {
-    await scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+    await scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID, HEALTH_CONTENT_SCRIPT_ID] });
   }
 }
 
-async function registerContentScript(
+async function registerContentScripts(
   dependencies: ContentRegistrationDependencies,
-  contentScript: RegisteredContentScript,
+  contentScripts: RegisteredContentScript[],
 ): Promise<void> {
   try {
-    await dependencies.scripting.registerContentScripts([contentScript]);
+    await dependencies.scripting.registerContentScripts(contentScripts);
   } catch (error) {
     if (!isDuplicateRegistrationError(error)) {
       throw error;
     }
 
     await dependencies.scripting.unregisterContentScripts({
-      ids: [CONTENT_SCRIPT_ID],
+      ids: [CONTENT_SCRIPT_ID, HEALTH_CONTENT_SCRIPT_ID],
     });
-    await dependencies.scripting.registerContentScripts([contentScript]);
+    await dependencies.scripting.registerContentScripts(contentScripts);
   }
 }
 
@@ -148,7 +174,7 @@ export async function syncMainWorldContentScriptRegistration(
   const policy = normalizeStoredPolicy(storedPolicy);
   const registeredScripts =
     await dependencies.scripting.getRegisteredContentScripts({
-      ids: [CONTENT_SCRIPT_ID],
+      ids: [CONTENT_SCRIPT_ID, HEALTH_CONTENT_SCRIPT_ID],
     });
 
   if (policy.mode !== "per-site" || policy.protectedOrigins.length === 0) {
@@ -162,9 +188,9 @@ export async function syncMainWorldContentScriptRegistration(
     return;
   }
 
-  const hasPermission = await dependencies.permissions.contains({ origins: matches });
+  const grantedMatches = await filterGrantedMatches(dependencies.permissions, matches);
 
-  if (!hasPermission) {
+  if (grantedMatches.length === 0) {
     await unregisterIfRegistered(dependencies.scripting, registeredScripts);
     return;
   }
@@ -176,41 +202,67 @@ export async function syncMainWorldContentScriptRegistration(
     return;
   }
 
+  const grantedMatchSet = new Set(grantedMatches);
+  const grantedProtectedOrigins = policy.protectedOrigins.filter((origin) => {
+    const matchPattern = originToMatchPattern(origin);
+    return matchPattern !== null && grantedMatchSet.has(matchPattern);
+  });
+  const grantedExcludeMatches = buildExcludeMatches(policy.excludedOrigins, grantedProtectedOrigins);
+
+  if (grantedExcludeMatches === null) {
+    await unregisterIfRegistered(dependencies.scripting, registeredScripts);
+    return;
+  }
+
   const desiredContentScript = {
     ...MAIN_WORLD_CONTENT_SCRIPT,
-    matches,
-    excludeMatches,
+    matches: grantedMatches,
+    excludeMatches: grantedExcludeMatches,
   };
+  const desiredHealthScript = {
+    ...ISOLATED_HEALTH_CONTENT_SCRIPT,
+    matches: grantedMatches,
+    excludeMatches: grantedExcludeMatches,
+  };
+  const desiredContentScripts = [desiredHealthScript, desiredContentScript];
 
   if (registeredScripts.length === 0) {
-    await registerContentScript(dependencies, desiredContentScript);
+    await registerContentScripts(dependencies, desiredContentScripts);
     return;
   }
 
-  if (registeredScripts.length > 1) {
+  if (registeredScripts.length !== desiredContentScripts.length) {
     await dependencies.scripting.unregisterContentScripts({
-      ids: [CONTENT_SCRIPT_ID],
+      ids: [CONTENT_SCRIPT_ID, HEALTH_CONTENT_SCRIPT_ID],
     });
-    await registerContentScript(dependencies, desiredContentScript);
+    await registerContentScripts(dependencies, desiredContentScripts);
     return;
   }
 
-  const [registeredScript] = registeredScripts;
+  const registeredById = new Map(registeredScripts.map((script) => [script.id, script]));
 
-  if (!hasRequiredRegistrationSettings(registeredScript)) {
+  if (desiredContentScripts.some((script) => {
+    const registered = registeredById.get(script.id);
+    return !registered || !hasRequiredRegistrationSettings(registered, script);
+  })) {
     await dependencies.scripting.unregisterContentScripts({
-      ids: [CONTENT_SCRIPT_ID],
+      ids: [CONTENT_SCRIPT_ID, HEALTH_CONTENT_SCRIPT_ID],
     });
-    await registerContentScript(dependencies, desiredContentScript);
+    await registerContentScripts(dependencies, desiredContentScripts);
     return;
   }
 
-  if (
-    !sameStringArray(registeredScript.matches, matches) ||
-    !sameStringArray(registeredScript.excludeMatches, excludeMatches)
-  ) {
-    await dependencies.scripting.updateContentScripts([
-      { id: CONTENT_SCRIPT_ID, matches, excludeMatches },
-    ]);
+  const needsMatchUpdate = desiredContentScripts.some((script) => {
+    const registered = registeredById.get(script.id);
+    return !sameStringArray(registered?.matches, grantedMatches)
+      || !sameStringArray(registered?.excludeMatches, grantedExcludeMatches);
+  });
+
+  if (needsMatchUpdate) {
+    await dependencies.scripting.updateContentScripts(desiredContentScripts.map((script) => ({
+      id: script.id,
+      matches: grantedMatches,
+      excludeMatches: grantedExcludeMatches,
+    })));
   }
 }

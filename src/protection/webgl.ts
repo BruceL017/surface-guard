@@ -1,4 +1,3 @@
-import { isFingerprintLikeCanvas } from "./guards";
 import {
   isWebGLDebugRendererParameter,
   normalizeWebGLParameter,
@@ -128,7 +127,7 @@ function patchWebGLPrototype(prototype: unknown): void {
   ): unknown {
     const normalizedName = toDOMString(name);
 
-    if (normalizedName === WEBGL_DEBUG_RENDERER_INFO_EXTENSION) {
+    if (isWebGLDebugRendererExtension(normalizedName)) {
       return null;
     }
 
@@ -159,7 +158,7 @@ function patchWebGLPrototype(prototype: unknown): void {
         return extensions;
       }
 
-      return extensions.filter((extensionName) => extensionName !== WEBGL_DEBUG_RENDERER_INFO_EXTENSION);
+      return extensions.filter((extensionName) => !isWebGLDebugRendererExtension(extensionName));
     });
   }
 
@@ -177,11 +176,6 @@ function patchWebGLPrototype(prototype: unknown): void {
     this: WebGLContextLike,
     ...args: unknown[]
   ): void {
-    if (!isProtectedCanvas(this.canvas)) {
-      nativeReadPixels.apply(this, args);
-      return;
-    }
-
     if (typeof args[6] === "number") {
       queueWebGLError(this, INVALID_OPERATION);
       return;
@@ -202,187 +196,35 @@ function suppressReadPixelsOutput(args: unknown[]): void {
   }
 
   if (ArrayBuffer.isView(destination)) {
-    writeLowEntropyPixels(destination, readDestinationOffset(args[7]), readPixelWriteElementCount(args, destination));
+    writeLowEntropyPixels(destination);
     return;
   }
 }
 
-function readDestinationOffset(offset: unknown): number {
-  if (typeof offset !== "number" || !Number.isFinite(offset)) {
-    return 0;
-  }
-
-  return Math.max(0, Math.trunc(offset));
-}
-
-function writeLowEntropyPixels(
-  buffer: ArrayBufferView,
-  elementOffset: number,
-  elementCount: number | undefined
-): void {
-  const length = readBufferLength(buffer);
-  const start = Math.min(elementOffset, length);
-  const end = Math.min(length, start + (elementCount ?? length));
-
+function writeLowEntropyPixels(buffer: ArrayBufferView): void {
   if (isFillableArrayBufferView(buffer)) {
-    buffer.fill(0, start, end);
+    buffer.fill(0);
     return;
   }
 
   const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  bytes.fill(0, start, end);
-}
-
-function readBufferLength(buffer: ArrayBufferView): number {
-  const length = (buffer as unknown as { length?: unknown }).length;
-
-  return typeof length === "number"
-    ? length
-    : buffer.byteLength;
+  bytes.fill(0);
 }
 
 function isFillableArrayBufferView(value: ArrayBufferView): value is FillableArrayBufferView {
   return typeof (value as { fill?: unknown }).fill === "function";
 }
 
-function isProtectedCanvas(canvas: HTMLCanvasElement | OffscreenCanvas): boolean {
-  if (typeof OffscreenCanvas !== "undefined" && canvas instanceof OffscreenCanvas) {
-    return canvas.width > 0 && canvas.height > 0;
-  }
-
-  if (typeof HTMLCanvasElement === "undefined" || !(canvas instanceof HTMLCanvasElement)) {
-    return false;
-  }
-
-  const visibility = getCanvasVisibility(canvas);
-
-  return isFingerprintLikeCanvas({
-    width: canvas.width,
-    height: canvas.height,
-    visible: visibility.visible,
-    offViewport: visibility.offViewport
-  });
-}
-
-function getCanvasVisibility(canvas: HTMLCanvasElement): { visible: boolean; offViewport: boolean } {
-  if (!canvas.isConnected) {
-    return { visible: false, offViewport: false };
-  }
-
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) {
-    return { visible: false, offViewport: false };
-  }
-
-  const style = globalThis.getComputedStyle?.(canvas);
-  if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) {
-    return { visible: false, offViewport: false };
-  }
-
-  const viewportWidth = globalThis.innerWidth ?? Number.POSITIVE_INFINITY;
-  const viewportHeight = globalThis.innerHeight ?? Number.POSITIVE_INFINITY;
-  const offViewport =
-    rect.right <= 0 || rect.bottom <= 0 || rect.left >= viewportWidth || rect.top >= viewportHeight;
-
-  return { visible: !offViewport, offViewport };
-}
-
 function isWebGLContextId(contextId: unknown): boolean {
   return typeof contextId === "string" && webglContextIds.has(contextId.toLowerCase());
 }
 
-function readPixelWriteElementCount(args: unknown[], buffer: ArrayBufferView): number | undefined {
-  const width = readNonNegativeInteger(args[2]);
-  const height = readNonNegativeInteger(args[3]);
-  const bytesPerPixel = readBytesPerPixel(args[4], args[5]);
-
-  if (width === undefined || height === undefined || bytesPerPixel === undefined) {
-    return undefined;
-  }
-
-  const bytesPerElement = readBytesPerElement(buffer);
-
-  return Math.ceil((width * height * bytesPerPixel) / bytesPerElement);
-}
-
-function readNonNegativeInteger(value: unknown): number | undefined {
-  const numberValue = Number(value);
-
-  if (!Number.isFinite(numberValue) || numberValue < 0) {
-    return undefined;
-  }
-
-  return Math.trunc(numberValue);
-}
-
-function readBytesPerPixel(format: unknown, type: unknown): number | undefined {
-  const componentCount = readFormatComponentCount(Number(format));
-  const bytesPerComponent = readTypeBytes(Number(type));
-
-  if (componentCount === undefined || bytesPerComponent === undefined) {
-    return undefined;
-  }
-
-  return componentCount * bytesPerComponent;
-}
-
-function readFormatComponentCount(format: number): number | undefined {
-  switch (format) {
-    case 0x1906:
-    case 0x1909:
-    case 0x1903:
-    case 0x8d94:
-      return 1;
-    case 0x190a:
-    case 0x8227:
-    case 0x8228:
-      return 2;
-    case 0x1907:
-    case 0x8d98:
-      return 3;
-    case 0x1908:
-    case 0x8d99:
-      return 4;
-    default:
-      return undefined;
-  }
-}
-
-function readTypeBytes(type: number): number | undefined {
-  switch (type) {
-    case 0x1400:
-    case 0x1401:
-      return 1;
-    case 0x1402:
-    case 0x1403:
-    case 0x140b:
-    case 0x8033:
-    case 0x8034:
-    case 0x8363:
-    case 0x8c3a:
-      return 2;
-    case 0x1404:
-    case 0x1405:
-    case 0x1406:
-    case 0x8035:
-    case 0x8c3b:
-    case 0x8c3c:
-      return 4;
-    default:
-      return undefined;
-  }
-}
-
-function readBytesPerElement(buffer: ArrayBufferView): number {
-  const bytesPerElement = (buffer as unknown as { BYTES_PER_ELEMENT?: unknown }).BYTES_PER_ELEMENT;
-
-  return typeof bytesPerElement === "number"
-    ? bytesPerElement
-    : 1;
-}
-
 function toDOMString(value: unknown): string {
   return `${value}`;
+}
+
+function isWebGLDebugRendererExtension(name: string): boolean {
+  return name.toLowerCase() === WEBGL_DEBUG_RENDERER_INFO_EXTENSION.toLowerCase();
 }
 
 function queueWebGLError(context: object, error: number): void {

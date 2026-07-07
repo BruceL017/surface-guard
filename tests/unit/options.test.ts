@@ -13,6 +13,7 @@ import {
   normalizeStoredPolicy,
   OPEN_PAGES_REFRESH_MESSAGE,
   parseHttpOrigin,
+  parseSupportedSiteOrigin,
   removeOriginPermission,
   removeProtectedOrigin,
   requestOriginPermission,
@@ -80,6 +81,12 @@ describe("options policy helpers", () => {
     expect(parseHttpOrigin("not a url")).toBeNull();
   });
 
+  it("rejects non-default ports for configurable site origins", () => {
+    expect(parseSupportedSiteOrigin("https://example.com:443/path")).toBe("https://example.com");
+    expect(parseSupportedSiteOrigin("http://localhost/page")).toBe("http://localhost");
+    expect(parseSupportedSiteOrigin("http://localhost:5173/page")).toBeNull();
+  });
+
   it("adds and removes protected sites without duplicate entries", () => {
     const withSite = addProtectedOrigin(
       addProtectedOrigin(defaultStoredPolicy(), "https://example.com"),
@@ -111,6 +118,24 @@ describe("options policy helpers", () => {
     });
   });
 
+  it("keeps protected and excluded origins mutually exclusive", () => {
+    const protectedPolicy = addProtectedOrigin(
+      {
+        ...defaultStoredPolicy(),
+        excludedOrigins: ["https://example.com"],
+      },
+      "https://example.com",
+    );
+
+    expect(protectedPolicy).toEqual({
+      schemaVersion: 2,
+      excludedOrigins: [],
+      protectedOrigins: ["https://example.com"],
+      mode: "per-site",
+    });
+    expect(addExcludedOrigin(protectedPolicy, "https://example.com")).toEqual(protectedPolicy);
+  });
+
   it("treats invalid stored settings as off", () => {
     expect(
       normalizeStoredPolicy({
@@ -133,14 +158,14 @@ describe("options policy helpers", () => {
     expect(getProtectionStatusText("off")).toBe("Off");
     expect(getProtectionLifecycleState(active, true, true)).toBe("error");
     expect(getProtectionStatusText("error")).toBe("Error");
-    expect(getProtectionLifecycleState({ ...active, mode: "global-research" }, true, false)).toBe("off");
   });
 
   it("requests and checks permissions with concrete origin match patterns", async () => {
     const api = permissionsApi();
 
     await expect(hasProtectedSitePermissions(api, ["https://example.com/path"])).resolves.toBe(true);
-    await expect(requestOriginPermission(api, "http://localhost:5173/page")).resolves.toBe(true);
+    await expect(requestOriginPermission(api, "http://localhost/page")).resolves.toBe(true);
+    await expect(requestOriginPermission(api, "http://localhost:5173/page")).resolves.toBe(false);
     await expect(removeOriginPermission(api, "https://example.com/path")).resolves.toBe(true);
 
     expect(api.permissions.contains).toHaveBeenCalledWith(
@@ -148,7 +173,7 @@ describe("options policy helpers", () => {
       expect.any(Function),
     );
     expect(api.permissions.request).toHaveBeenCalledWith(
-      { origins: ["http://localhost:5173/*"] },
+      { origins: ["http://localhost/*"] },
       expect.any(Function),
     );
     expect(api.permissions.remove).toHaveBeenCalledWith(

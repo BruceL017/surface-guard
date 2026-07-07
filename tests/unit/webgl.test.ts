@@ -5,6 +5,7 @@ const UNSIGNED_BYTE = 0x1401;
 const INVALID_ENUM = 0x0500;
 const INVALID_OPERATION = 0x0502;
 const NO_ERROR = 0;
+const PACK_ROW_LENGTH = 0x0d02;
 
 class TestHTMLCanvasElement {
   public width = 300;
@@ -71,6 +72,7 @@ class TestWebGLRenderingContext {
   public readonly parameterCalls: number[] = [];
   public readonly errors: number[] = [];
   public readPixelsCalls = 0;
+  public packRowLength = 0;
 
   public constructor(public readonly canvas: HTMLCanvasElement | OffscreenCanvas) {}
 
@@ -101,13 +103,26 @@ class TestWebGLRenderingContext {
     return this.errors.shift() ?? NO_ERROR;
   }
 
+  pixelStorei(parameter: number, value: number): void {
+    if (parameter === PACK_ROW_LENGTH) {
+      this.packRowLength = value;
+    }
+  }
+
   readPixels(...args: unknown[]): void {
     this.readPixelsCalls += 1;
     const pixels = args[6];
 
     if (pixels && ArrayBuffer.isView(pixels) && "fill" in pixels) {
       const offset = typeof args[7] === "number" ? args[7] : 0;
-      (pixels as Uint8Array).fill(255, offset);
+      const width = Number(args[2]);
+      const height = Number(args[3]);
+      const rowLength = this.packRowLength > 0 ? this.packRowLength : width;
+
+      for (let row = 0; row < height; row += 1) {
+        const start = offset + (row * rowLength * 4);
+        (pixels as Uint8Array).fill(255, start, start + (width * 4));
+      }
       return;
     }
 
@@ -184,12 +199,14 @@ function resetTestPrototypes(): void {
   TestWebGLRenderingContext.prototype.getSupportedExtensions = testGetSupportedExtensions;
   TestWebGLRenderingContext.prototype.getParameter = testGetParameter;
   TestWebGLRenderingContext.prototype.getError = testGetError;
+  TestWebGLRenderingContext.prototype.pixelStorei = testPixelStorei;
   TestWebGLRenderingContext.prototype.readPixels = testReadPixels;
 
   Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "getExtension");
   Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "getSupportedExtensions");
   Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "getParameter");
   Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "getError");
+  Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "pixelStorei");
   Reflect.deleteProperty(TestWebGL2RenderingContext.prototype, "readPixels");
 }
 
@@ -248,13 +265,26 @@ function testGetError(this: TestWebGLRenderingContext): number {
   return this.errors.shift() ?? NO_ERROR;
 }
 
+function testPixelStorei(this: TestWebGLRenderingContext, parameter: number, value: number): void {
+  if (parameter === PACK_ROW_LENGTH) {
+    this.packRowLength = value;
+  }
+}
+
 function testReadPixels(this: TestWebGLRenderingContext, ...args: unknown[]): void {
   this.readPixelsCalls += 1;
   const pixels = args[6];
 
   if (pixels && ArrayBuffer.isView(pixels) && "fill" in pixels) {
     const offset = typeof args[7] === "number" ? args[7] : 0;
-    (pixels as Uint8Array).fill(255, offset);
+    const width = Number(args[2]);
+    const height = Number(args[3]);
+    const rowLength = this.packRowLength > 0 ? this.packRowLength : width;
+
+    for (let row = 0; row < height; row += 1) {
+      const start = offset + (row * rowLength * 4);
+      (pixels as Uint8Array).fill(255, start, start + (width * 4));
+    }
     return;
   }
 
@@ -355,6 +385,7 @@ describe("installWebGLProtection", () => {
       expect(context.getExtension("EXT_texture_filter_anisotropic")).toEqual({
         name: "EXT_texture_filter_anisotropic"
       });
+      expect(context.getExtension("webgl_debug_renderer_info")).toBeNull();
       expect(context.extensionCalls).toEqual(["EXT_texture_filter_anisotropic"]);
     }
   );
@@ -400,16 +431,17 @@ describe("installWebGLProtection", () => {
     }
   );
 
-  it("only clears the WebGL2 readPixels dstOffset write range", async () => {
+  it("clears the full destination buffer when WebGL2 pack state can stride writes", async () => {
     installTestEnvironment();
     await installWebGLProtection();
 
     const context = makeCanvas(128, 64).getContext("webgl2") as unknown as TestWebGL2RenderingContext;
-    const pixels = new Uint8Array(16).fill(7);
+    const pixels = new Uint8Array(32).fill(7);
 
+    context.pixelStorei(PACK_ROW_LENGTH, 4);
     context.readPixels(0, 0, 1, 2, RGBA, UNSIGNED_BYTE, pixels, 4);
 
-    expect([...pixels]).toEqual([7, 7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]);
+    expect([...pixels]).toEqual(new Array(32).fill(0));
   });
 
   it("blocks protected WebGL2 PBO offset readPixels with a fixed error", async () => {
@@ -446,7 +478,7 @@ describe("installWebGLProtection", () => {
     expect(canvas.getContext("2d")).toBe((canvas as unknown as TestHTMLCanvasElement).twoDimensionalContext);
   });
 
-  it("passes large visible WebGL readPixels calls through", async () => {
+  it("protects large visible WebGL readPixels calls", async () => {
     installTestEnvironment();
     await installWebGLProtection();
 
@@ -455,7 +487,7 @@ describe("installWebGLProtection", () => {
 
     context.readPixels(0, 0, 2, 2, RGBA, UNSIGNED_BYTE, pixels);
 
-    expect([...pixels]).toEqual(new Array(16).fill(255));
+    expect([...pixels]).toEqual(new Array(16).fill(0));
     expect(context.readPixelsCalls).toBe(1);
   });
 

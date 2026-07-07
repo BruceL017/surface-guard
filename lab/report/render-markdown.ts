@@ -36,5 +36,12 @@ function renderRow(row: LabReportRow): string {
 }
 
 function escapeCell(value: string): string {
-  return value.replaceAll("|", "\\|");
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll("\r", " ")
+    .replaceAll("\n", " ")
+    .replaceAll("|", "\\|")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("`", "\\`");
 }

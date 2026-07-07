@@ -1,6 +1,11 @@
 import { syncMainWorldContentScriptRegistration } from "./content-registration";
 import { readStoredPolicy } from "../policy/policy-engine";
-import { POLICY_STORAGE_KEY, SYNC_MESSAGE_TYPE } from "../shared/constants";
+import {
+  MAIN_WORLD_HEALTH_MESSAGE_TYPE,
+  MAIN_WORLD_HEALTH_STORAGE_KEY,
+  POLICY_STORAGE_KEY,
+  SYNC_MESSAGE_TYPE,
+} from "../shared/constants";
 import type { PermissionsApi, ScriptingApi } from "./content-registration";
 import type { StorageArea } from "../shared/storage";
 
@@ -107,6 +112,27 @@ export function installServiceWorkerListeners(api: ServiceWorkerChromeApi): void
     }
   });
   api.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "type" in message &&
+      message.type === MAIN_WORLD_HEALTH_MESSAGE_TYPE
+    ) {
+      const healthMessage = message as { ok?: unknown; origin?: unknown };
+      const ok = Boolean(healthMessage.ok);
+      if (!ok) {
+        void api.storage.local.set?.({
+          [MAIN_WORLD_HEALTH_STORAGE_KEY]: {
+            ok,
+            origin: typeof healthMessage.origin === "string" ? healthMessage.origin : "",
+          },
+        });
+      }
+
+      sendResponse({ ok });
+      return undefined;
+    }
+
     if (
       typeof message === "object" &&
       message !== null &&

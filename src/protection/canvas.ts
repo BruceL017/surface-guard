@@ -88,6 +88,11 @@ function protectedToBlob(
   type?: string,
   quality?: number
 ): void {
+  if (typeof callback !== "function") {
+    state.toBlob!.call(this, callback, type, quality);
+    return;
+  }
+
   state.toBlob!.call(this, (nativeBlob) => {
     const protectedCanvas = isProtectedCanvas(this);
 
@@ -158,19 +163,19 @@ function patchCanvasRenderingContext2DPrototype(prototype: unknown): void {
       return nativeImageData;
     }
 
-    return createTransparentImageData(nativeImageData, settings);
+    return clearImageData(nativeImageData);
   });
 
   context2DPrototypes.add(prototype);
 }
 
 function isProtectedCanvas(canvas: HTMLCanvasElement | OffscreenCanvas): boolean {
-  if (typeof OffscreenCanvas !== "undefined" && canvas instanceof OffscreenCanvas) {
-    return canvas.width > 0 && canvas.height > 0;
+  if (!hasPositiveCanvasSize(canvas)) {
+    return false;
   }
 
-  if (typeof HTMLCanvasElement === "undefined" || !(canvas instanceof HTMLCanvasElement)) {
-    return false;
+  if (!hasElementGeometry(canvas)) {
+    return true;
   }
 
   const visibility = getCanvasVisibility(canvas);
@@ -181,6 +186,14 @@ function isProtectedCanvas(canvas: HTMLCanvasElement | OffscreenCanvas): boolean
     visible: visibility.visible,
     offViewport: visibility.offViewport
   });
+}
+
+function hasPositiveCanvasSize(canvas: HTMLCanvasElement | OffscreenCanvas): boolean {
+  return Number(canvas.width) > 0 && Number(canvas.height) > 0;
+}
+
+function hasElementGeometry(canvas: HTMLCanvasElement | OffscreenCanvas): canvas is HTMLCanvasElement {
+  return typeof (canvas as { getBoundingClientRect?: unknown }).getBoundingClientRect === "function";
 }
 
 function getCanvasVisibility(canvas: HTMLCanvasElement): { visible: boolean; offViewport: boolean } {
@@ -206,24 +219,12 @@ function getCanvasVisibility(canvas: HTMLCanvasElement): { visible: boolean; off
   return { visible: !offViewport, offViewport };
 }
 
-function createTransparentImageData(
-  imageData: ImageData,
-  settings?: ImageDataSettings
-): ImageData {
-  const normalizedWidth = imageData.width;
-  const normalizedHeight = imageData.height;
-  const data = new Uint8ClampedArray(normalizedWidth * normalizedHeight * 4);
-
-  if (typeof ImageData !== "undefined") {
-    return new ImageData(data, normalizedWidth, normalizedHeight, settings);
+function clearImageData(imageData: ImageData): ImageData {
+  if (typeof imageData.data.fill === "function") {
+    imageData.data.fill(0);
   }
 
-  return {
-    width: normalizedWidth,
-    height: normalizedHeight,
-    data,
-    colorSpace: settings?.colorSpace ?? imageData.colorSpace ?? "srgb"
-  } as ImageData;
+  return imageData;
 }
 
 function createLowEntropyBlob(type: string): Blob {

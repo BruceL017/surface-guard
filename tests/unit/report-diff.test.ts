@@ -3,8 +3,8 @@ import { buildLabReport } from "../../lab/report/diff.ts";
 import type { FingerprintSurface, LabRunFile, ProbeWorld } from "../../lab/probes/types.ts";
 
 describe("lab report diff", () => {
-  it("passes when main-world probes change and isolated-world probes stay stable", () => {
-    const report = buildLabReport(runFile("baseline"), runFile("with-extension", { mainChanged: true }));
+  it("passes when main-world probes change to expected low-entropy values and isolated-world probes stay stable", () => {
+    const report = buildLabReport(runFile("baseline"), runFile("with-extension", { mainChanged: true, lowEntropy: true }));
 
     expect(report.status).toBe("pass");
     expect(report.rows).toHaveLength(8);
@@ -50,6 +50,60 @@ describe("lab report diff", () => {
         stabilityRate: 0.5,
         notes: expect.stringContaining("probe hash was unstable")
       })
+    );
+  });
+
+  it("fails when changed hashes do not match expected low-entropy probe outputs", () => {
+    const report = buildLabReport(runFile("baseline"), runFile("with-extension", { mainChanged: true }));
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          probe: "canvas.getImageData.small",
+          world: "main",
+          notes: expect.stringContaining("protected probe value did not match expected low-entropy output")
+        })
+      ])
+    );
+  });
+
+  it("fails when a supported baseline probe becomes unsupported with the extension", () => {
+    const withExtension = runFile("with-extension", { mainChanged: true, lowEntropy: true });
+    for (const sample of withExtension.samples) {
+      if (sample.probe === "webgl.readPixels.small" && sample.world === "main") {
+        sample.supported = false;
+        sample.notes = ["unsupported"];
+      }
+    }
+
+    const report = buildLabReport(runFile("baseline"), withExtension);
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          probe: "webgl.readPixels.small",
+          world: "main",
+          notes: expect.stringContaining("support changed unexpectedly")
+        })
+      ])
+    );
+  });
+
+  it("fails when sample count is below the report minimum", () => {
+    const report = buildLabReport(
+      runFile("baseline", { sampleCount: 1 }),
+      runFile("with-extension", { mainChanged: true, lowEntropy: true, sampleCount: 1 })
+    );
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          notes: expect.stringContaining("metadata sampleCount below minimum")
+        })
+      ])
     );
   });
 
@@ -119,8 +173,12 @@ function runFile(
     mainChanged?: boolean;
     isolatedChanged?: boolean;
     unstableProbe?: string;
+    lowEntropy?: boolean;
+    sampleCount?: number;
   } = {}
 ): LabRunFile {
+  const sampleCount = options.sampleCount ?? 2;
+
   return {
     metadata: {
       kind,
@@ -128,19 +186,24 @@ function runFile(
       extensionBuildId: kind === "baseline" ? "none" : "fixture:test",
       origin: "http://127.0.0.1:17391",
       collectedAt: "1970-01-01T00:00:00.000Z",
-      sampleCount: 2
+      sampleCount
     },
     samples: probeDefinitions.flatMap((probe) => worlds.flatMap((world) => {
       const changed = world === "main" ? options.mainChanged : options.isolatedChanged;
-      const firstHash = changed ? `${probe.probe}:${world}:changed` : `${probe.probe}:${world}:base`;
+      const lowEntropyHash = expectedLowEntropyHashes[probe.probe];
+      const firstHash = changed
+        ? (options.lowEntropy && world === "main" && lowEntropyHash ? lowEntropyHash : `${probe.probe}:${world}:changed`)
+        : `${probe.probe}:${world}:base`;
       const secondHash = options.unstableProbe === probe.probe && world === "main"
         ? `${firstHash}:unstable`
         : firstHash;
 
-      return [
-        sample(probe.surface, probe.probe, world, firstHash),
-        sample(probe.surface, probe.probe, world, secondHash)
-      ];
+      return Array.from({ length: sampleCount }, (_, index) => sample(
+        probe.surface,
+        probe.probe,
+        world,
+        index === 0 ? firstHash : secondHash
+      ));
     }))
   };
 }
@@ -153,6 +216,13 @@ const probeDefinitions: Array<{ surface: FingerprintSurface; probe: string }> = 
   { surface: "webgl", probe: "webgl.debugRendererInfo" },
   { surface: "webgl", probe: "webgl.readPixels.small" }
 ];
+
+const expectedLowEntropyHashes: Record<string, string> = {
+  "canvas.getImageData.small": "sha256:3be4126f233253cd4e8a140cea042a60102f54b82b2bbc00d32dea0ca4992f61",
+  "canvas.toDataURL.small": "sha256:7eddc95655c46e34491153058e08e7ad92b35ca83b1ed5f431ffea35b3bf9341",
+  "webgl.debugRendererInfo": "sha256:2f23153b8755d11f12592c7d93c59a116bedf28cbecb588b3e4239bcd37730f1",
+  "webgl.readPixels.small": "sha256:3be4126f233253cd4e8a140cea042a60102f54b82b2bbc00d32dea0ca4992f61"
+};
 
 function sample(surface: FingerprintSurface, probe: string, world: ProbeWorld, hash: string) {
   return {

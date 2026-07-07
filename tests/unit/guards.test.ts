@@ -14,12 +14,12 @@ describe("isFingerprintLikeCanvas", () => {
     expect(isFingerprintLikeCanvas({ width: 128, height: 64, visible: false })).toBe(true);
   });
 
-  it("lets likely hidden export buffers pass through", () => {
-    expect(isFingerprintLikeCanvas({ width: 800, height: 600, visible: false })).toBe(false);
+  it("classifies hidden export buffers as fingerprint-like", () => {
+    expect(isFingerprintLikeCanvas({ width: 800, height: 600, visible: false })).toBe(true);
   });
 
-  it("lets large visible canvases pass through", () => {
-    expect(isFingerprintLikeCanvas({ width: 800, height: 300, visible: true })).toBe(false);
+  it("classifies large export buffers as fingerprint-like", () => {
+    expect(isFingerprintLikeCanvas({ width: 800, height: 300, visible: true })).toBe(true);
   });
 
   it("classifies off-viewport canvases as fingerprint-like", () => {
