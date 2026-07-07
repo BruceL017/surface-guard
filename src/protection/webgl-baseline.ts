@@ -1,5 +1,6 @@
-const UNMASKED_VENDOR_WEBGL = 0x9245;
-const UNMASKED_RENDERER_WEBGL = 0x9246;
+export const WEBGL_DEBUG_RENDERER_INFO_EXTENSION = "WEBGL_debug_renderer_info";
+export const UNMASKED_VENDOR_WEBGL = 0x9245;
+export const UNMASKED_RENDERER_WEBGL = 0x9246;
 
 const scalarBaselines = new Map<number, number>([
   [0x0d33, 4096],

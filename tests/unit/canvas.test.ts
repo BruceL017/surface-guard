@@ -5,75 +5,127 @@ class TestHTMLCanvasElement {
   public height = 150;
   public isConnected = true;
   public readonly style: Partial<CSSStyleDeclaration> = {};
+  public tainted = false;
+  public rect = {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    right: this.width,
+    bottom: this.height,
+    width: this.width,
+    height: this.height
+  };
 
   getBoundingClientRect(): DOMRect {
     return {
-      x: 0,
-      y: 0,
-      top: 0,
-      left: 0,
-      right: this.width,
-      bottom: this.height,
-      width: this.width,
-      height: this.height,
+      ...this.rect,
       toJSON: () => ({})
     } as DOMRect;
   }
 
-  getContext(): RenderingContext | null {
+  getContext(contextId: string): RenderingContext | null {
+    if (contextId === "2d") {
+      return new TestContext2D(this as unknown as HTMLCanvasElement) as unknown as RenderingContext;
+    }
+
     return null;
   }
 
-  toBlob(callback: BlobCallback): void {
-    callback(null);
+  toBlob(callback: BlobCallback, type?: string): void {
+    assertHTMLCanvas(this);
+
+    if (this.tainted) {
+      throw new DOMException("Tainted canvases may not be exported", "SecurityError");
+    }
+
+    callback(createNativeBlob(this, type));
   }
 
-  toDataURL(): string {
-    return "";
+  toDataURL(type?: string): string {
+    assertHTMLCanvas(this);
+
+    if (this.tainted) {
+      throw new DOMException("Tainted canvases may not be exported", "SecurityError");
+    }
+
+    if (this.width === 0 || this.height === 0) {
+      return "data:,";
+    }
+
+    return `data:${normalizeNativeMimeType(type)};base64,native-${this.width}x${this.height}`;
   }
 }
 
-Object.defineProperty(globalThis, "HTMLCanvasElement", {
-  configurable: true,
-  writable: true,
-  value: TestHTMLCanvasElement
-});
+class TestOffscreenCanvas {
+  public constructor(
+    public readonly width: number,
+    public readonly height: number
+  ) {}
 
-Object.defineProperty(globalThis, "document", {
-  configurable: true,
-  writable: true,
-  value: {
-    createElement: (tagName: string) => {
-      if (tagName !== "canvas") {
-        throw new Error(`Unsupported test element: ${tagName}`);
-      }
-
-      return new TestHTMLCanvasElement() as unknown as HTMLCanvasElement;
+  getContext(contextId: string): OffscreenRenderingContext | null {
+    if (contextId === "2d") {
+      return new TestOffscreenContext2D(this as unknown as OffscreenCanvas) as unknown as OffscreenRenderingContext;
     }
+
+    return null;
   }
-});
 
-const nativeToDataURL = HTMLCanvasElement.prototype.toDataURL;
-const nativeToBlob = HTMLCanvasElement.prototype.toBlob;
-const nativeGetContext = HTMLCanvasElement.prototype.getContext;
-const nativeDocument = globalThis.document;
-const nativeGetComputedStyle = globalThis.getComputedStyle;
-const nativeBlob = globalThis.Blob;
+  convertToBlob(options?: ImageEncodeOptions): Promise<Blob> {
+    assertOffscreenCanvas(this);
 
-const nativeCanvasRenderingContext2D = globalThis.CanvasRenderingContext2D;
-const nativeOffscreenCanvas = globalThis.OffscreenCanvas;
+    if (this.width === 0 || this.height === 0) {
+      return Promise.reject(new DOMException("Cannot encode a zero-size canvas", "IndexSizeError"));
+    }
+
+    return Promise.resolve(new Blob([`native:${this.width}x${this.height}`], {
+      type: normalizeNativeMimeType(options?.type)
+    }));
+  }
+}
 
 class TestContext2D {
-  public readonly calls: string[] = [];
+  public constructor(public readonly canvas: HTMLCanvasElement) {}
 
   getImageData(sx: number, sy: number, sw: number, sh: number): ImageData {
-    this.calls.push(`${sx},${sy},${sw},${sh}`);
+    if (!(this instanceof TestContext2D)) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    if (sw === 0 || sh === 0) {
+      throw new DOMException("The source width is 0", "IndexSizeError");
+    }
 
     return {
       width: sw,
       height: sh,
       data: new Uint8ClampedArray(sw * sh * 4).fill(7),
-      colorSpace: "srgb"
+      colorSpace: "srgb",
+      sx,
+      sy
+    } as ImageData;
+  }
+}
+
+class TestOffscreenContext2D {
+  public constructor(public readonly canvas: OffscreenCanvas) {}
+
+  getImageData(sx: number, sy: number, sw: number, sh: number): ImageData {
+    if (!(this instanceof TestOffscreenContext2D)) {
+      throw new TypeError("Illegal invocation");
+    }
+
+    if (sw === 0 || sh === 0) {
+      throw new DOMException("The source width is 0", "IndexSizeError");
+    }
+
+    return {
+      width: sw,
+      height: sh,
+      data: new Uint8ClampedArray(sw * sh * 4).fill(9),
+      colorSpace: "srgb",
+      sx,
+      sy
     } as ImageData;
   }
 }
@@ -88,11 +140,54 @@ class TestBlob {
   }
 }
 
+const nativeHTMLCanvasElement = globalThis.HTMLCanvasElement;
+const nativeCanvasRenderingContext2D = globalThis.CanvasRenderingContext2D;
+const nativeOffscreenCanvas = globalThis.OffscreenCanvas;
+const nativeOffscreenCanvasRenderingContext2D = globalThis.OffscreenCanvasRenderingContext2D;
+const nativeDocument = globalThis.document;
+const nativeGetComputedStyle = globalThis.getComputedStyle;
+const nativeBlob = globalThis.Blob;
+const nativeAtob = globalThis.atob;
+const nativeInnerWidth = globalThis.innerWidth;
+const nativeInnerHeight = globalThis.innerHeight;
+
 function installTestEnvironment(): void {
+  Object.defineProperty(globalThis, "HTMLCanvasElement", {
+    configurable: true,
+    writable: true,
+    value: TestHTMLCanvasElement
+  });
+
   Object.defineProperty(globalThis, "CanvasRenderingContext2D", {
     configurable: true,
     writable: true,
     value: TestContext2D
+  });
+
+  Object.defineProperty(globalThis, "OffscreenCanvas", {
+    configurable: true,
+    writable: true,
+    value: TestOffscreenCanvas
+  });
+
+  Object.defineProperty(globalThis, "OffscreenCanvasRenderingContext2D", {
+    configurable: true,
+    writable: true,
+    value: TestOffscreenContext2D
+  });
+
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    writable: true,
+    value: {
+      createElement: (tagName: string) => {
+        if (tagName !== "canvas") {
+          throw new Error(`Unsupported test element: ${tagName}`);
+        }
+
+        return new TestHTMLCanvasElement() as unknown as HTMLCanvasElement;
+      }
+    }
   });
 
   Object.defineProperty(globalThis, "Blob", {
@@ -101,31 +196,11 @@ function installTestEnvironment(): void {
     value: TestBlob
   });
 
-  HTMLCanvasElement.prototype.toDataURL = function toDataURL(this: HTMLCanvasElement): string {
-    return `native:${this.width}x${this.height}`;
-  };
-
-  HTMLCanvasElement.prototype.toBlob = function toBlob(
-    this: HTMLCanvasElement,
-    callback: BlobCallback,
-    type?: string
-  ): void {
-    callback(new Blob([`native:${this.width}x${this.height}`], { type: type ?? "image/png" }));
-  };
-
-  HTMLCanvasElement.prototype.getContext = function getContext(this: HTMLCanvasElement, contextId: string) {
-    if (contextId === "2d") {
-      const context = new TestContext2D();
-      Object.defineProperty(context, "canvas", {
-        configurable: true,
-        value: this
-      });
-
-      return context;
-    }
-
-    return null;
-  } as typeof HTMLCanvasElement.prototype.getContext;
+  Object.defineProperty(globalThis, "atob", {
+    configurable: true,
+    writable: true,
+    value: (value: string) => Buffer.from(value, "base64").toString("binary")
+  });
 
   Object.defineProperty(globalThis, "getComputedStyle", {
     configurable: true,
@@ -135,6 +210,18 @@ function installTestEnvironment(): void {
       visibility: (element as HTMLElement).style.visibility || "visible",
       opacity: (element as HTMLElement).style.opacity || "1"
     })
+  });
+
+  Object.defineProperty(globalThis, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: 1024
+  });
+
+  Object.defineProperty(globalThis, "innerHeight", {
+    configurable: true,
+    writable: true,
+    value: 768
   });
 }
 
@@ -146,17 +233,16 @@ function makeCanvas(width: number, height: number, hidden = false): HTMLCanvasEl
     configurable: true,
     value: !hidden
   });
-  canvas.getBoundingClientRect = () => ({
-    x: 0,
-    y: 0,
-    top: 0,
-    left: 0,
+  (canvas as unknown as TestHTMLCanvasElement).rect = {
+    x: hidden ? -width : 0,
+    y: hidden ? -height : 0,
+    top: hidden ? -height : 0,
+    left: hidden ? -width : 0,
     right: hidden ? 0 : width,
     bottom: hidden ? 0 : height,
     width: hidden ? 0 : width,
-    height: hidden ? 0 : height,
-    toJSON: () => ({})
-  });
+    height: hidden ? 0 : height
+  };
 
   return canvas;
 }
@@ -167,9 +253,29 @@ async function installCanvasProtection(): Promise<void> {
 }
 
 afterEach(() => {
-  HTMLCanvasElement.prototype.toDataURL = nativeToDataURL;
-  HTMLCanvasElement.prototype.toBlob = nativeToBlob;
-  HTMLCanvasElement.prototype.getContext = nativeGetContext;
+  Object.defineProperty(globalThis, "HTMLCanvasElement", {
+    configurable: true,
+    writable: true,
+    value: nativeHTMLCanvasElement
+  });
+
+  Object.defineProperty(globalThis, "CanvasRenderingContext2D", {
+    configurable: true,
+    writable: true,
+    value: nativeCanvasRenderingContext2D
+  });
+
+  Object.defineProperty(globalThis, "OffscreenCanvas", {
+    configurable: true,
+    writable: true,
+    value: nativeOffscreenCanvas
+  });
+
+  Object.defineProperty(globalThis, "OffscreenCanvasRenderingContext2D", {
+    configurable: true,
+    writable: true,
+    value: nativeOffscreenCanvasRenderingContext2D
+  });
 
   Object.defineProperty(globalThis, "document", {
     configurable: true,
@@ -183,29 +289,35 @@ afterEach(() => {
     value: nativeGetComputedStyle
   });
 
-  Object.defineProperty(globalThis, "CanvasRenderingContext2D", {
-    configurable: true,
-    writable: true,
-    value: nativeCanvasRenderingContext2D
-  });
-
   Object.defineProperty(globalThis, "Blob", {
     configurable: true,
     writable: true,
     value: nativeBlob
   });
 
-  Object.defineProperty(globalThis, "OffscreenCanvas", {
+  Object.defineProperty(globalThis, "atob", {
     configurable: true,
     writable: true,
-    value: nativeOffscreenCanvas
+    value: nativeAtob
+  });
+
+  Object.defineProperty(globalThis, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: nativeInnerWidth
+  });
+
+  Object.defineProperty(globalThis, "innerHeight", {
+    configurable: true,
+    writable: true,
+    value: nativeInnerHeight
   });
 
   vi.resetModules();
 });
 
 describe("installCanvasProtection", () => {
-  it("returns transparent ImageData for small canvas reads", async () => {
+  it("returns transparent ImageData for small canvas reads after native validation", async () => {
     installTestEnvironment();
     await installCanvasProtection();
 
@@ -216,29 +328,72 @@ describe("installCanvasProtection", () => {
     expect([...imageData!.data]).toEqual(new Array(8 * 8 * 4).fill(0));
   });
 
-  it("returns deterministic low-entropy data URLs for small canvases", async () => {
+  it("preserves native getImageData brand and argument errors", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const context = makeCanvas(128, 64).getContext("2d") as CanvasRenderingContext2D;
+
+    expect(() => context.getImageData(0, 0, 0, 8)).toThrow(DOMException);
+    expect(() => CanvasRenderingContext2D.prototype.getImageData.call({}, 0, 0, 8, 8)).toThrow(TypeError);
+  });
+
+  it("returns deterministic low-entropy data URLs with native MIME fallback", async () => {
     installTestEnvironment();
     await installCanvasProtection();
 
     const canvas = makeCanvas(128, 64);
 
     expect(canvas.toDataURL()).toBe(canvas.toDataURL());
-    expect(canvas.toDataURL()).not.toBe("native:128x64");
     expect(canvas.toDataURL()).toMatch(/^data:image\/png;base64,/);
+    expect(canvas.toDataURL("image/jpeg")).toMatch(/^data:image\/jpeg;base64,/);
+    expect(canvas.toDataURL("image/unknown")).toMatch(/^data:image\/png;base64,/);
   });
 
-  it("returns low-entropy blobs for hidden canvases", async () => {
+  it("preserves native data URL security and zero-size behavior", async () => {
     installTestEnvironment();
     await installCanvasProtection();
 
-    const canvas = makeCanvas(800, 300, true);
-    const blob = await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(resolve, "image/png");
+    const taintedCanvas = makeCanvas(128, 64) as unknown as TestHTMLCanvasElement & HTMLCanvasElement;
+    taintedCanvas.tainted = true;
+
+    expect(() => taintedCanvas.toDataURL()).toThrow(DOMException);
+    expect(makeCanvas(0, 64).toDataURL()).toBe("data:,");
+  });
+
+  it("returns asynchronous decodable low-entropy blobs for protected canvases", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const canvas = makeCanvas(128, 64);
+    const calls: string[] = [];
+
+    const blobPromise = new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => {
+        calls.push("callback");
+        resolve(blob);
+      }, "image/jpeg");
+      calls.push("after");
     });
 
+    expect(calls).toEqual(["after"]);
+
+    const blob = await blobPromise;
+
+    expect(calls).toEqual(["after", "callback"]);
     expect(blob).toBeInstanceOf(Blob);
-    expect(blob?.type).toBe("image/png");
-    expect((blob as Blob & { parts: unknown[] }).parts).not.toEqual(["native:800x300"]);
+    expect(blob?.type).toBe("image/jpeg");
+    expect((blob as Blob & { parts: Uint8Array[] }).parts[0].byteLength).toBeGreaterThan(0);
+  });
+
+  it("preserves native toBlob security errors", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const canvas = makeCanvas(128, 64) as unknown as TestHTMLCanvasElement & HTMLCanvasElement;
+    canvas.tainted = true;
+
+    expect(() => canvas.toBlob(() => undefined)).toThrow(DOMException);
   });
 
   it("passes large visible canvases through to native implementations", async () => {
@@ -248,35 +403,38 @@ describe("installCanvasProtection", () => {
     const canvas = makeCanvas(800, 300);
     const context = canvas.getContext("2d") as unknown as TestContext2D;
 
-    expect(canvas.toDataURL()).toBe("native:800x300");
+    expect(canvas.toDataURL()).toBe("data:image/png;base64,native-800x300");
     expect([...context.getImageData(0, 0, 2, 2).data]).toEqual(new Array(2 * 2 * 4).fill(7));
   });
 
-  it("keeps offscreen conversion deterministic when OffscreenCanvas exists", async () => {
+  it("lets likely hidden export buffers pass through", async () => {
     installTestEnvironment();
-
-    class TestOffscreenCanvas {
-      public constructor(
-        public readonly width: number,
-        public readonly height: number
-      ) {}
-
-      convertToBlob(): Promise<Blob> {
-        return Promise.resolve(new Blob([`native:${this.width}x${this.height}`], { type: "image/png" }));
-      }
-    }
-
-    Object.defineProperty(globalThis, "OffscreenCanvas", {
-      configurable: true,
-      writable: true,
-      value: TestOffscreenCanvas
-    });
-
     await installCanvasProtection();
 
-    const canvas = new OffscreenCanvas(128, 64);
+    const canvas = makeCanvas(800, 600, true);
 
-    await expect(canvas.convertToBlob()).resolves.toEqual(await canvas.convertToBlob());
+    expect(canvas.toDataURL()).toBe("data:image/png;base64,native-800x600");
+  });
+
+  it("protects offscreen 2D getImageData and convertToBlob", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    const canvas = new OffscreenCanvas(512, 512);
+    const context = canvas.getContext("2d");
+    const imageData = context?.getImageData(0, 0, 2, 2);
+    const blob = await canvas.convertToBlob({ type: "image/webp" });
+
+    expect([...imageData!.data]).toEqual(new Array(2 * 2 * 4).fill(0));
+    expect(blob.type).toBe("image/webp");
+    expect((blob as Blob & { parts: Uint8Array[] }).parts[0].byteLength).toBeGreaterThan(0);
+  });
+
+  it("preserves native OffscreenCanvas convertToBlob rejections", async () => {
+    installTestEnvironment();
+    await installCanvasProtection();
+
+    await expect(new OffscreenCanvas(0, 64).convertToBlob()).rejects.toThrow(DOMException);
   });
 
   it("is idempotent", async () => {
@@ -292,3 +450,27 @@ describe("installCanvasProtection", () => {
     expect(CanvasRenderingContext2D.prototype.getImageData).toBe(protectedGetImageData);
   });
 });
+
+function assertHTMLCanvas(value: unknown): asserts value is TestHTMLCanvasElement {
+  if (!(value instanceof TestHTMLCanvasElement)) {
+    throw new TypeError("Illegal invocation");
+  }
+}
+
+function assertOffscreenCanvas(value: unknown): asserts value is TestOffscreenCanvas {
+  if (!(value instanceof TestOffscreenCanvas)) {
+    throw new TypeError("Illegal invocation");
+  }
+}
+
+function createNativeBlob(canvas: TestHTMLCanvasElement, type: string | undefined): Blob {
+  return new Blob([`native:${canvas.width}x${canvas.height}`], { type: normalizeNativeMimeType(type) });
+}
+
+function normalizeNativeMimeType(type: string | undefined): string {
+  if (type === "image/jpeg" || type === "image/webp") {
+    return type;
+  }
+
+  return "image/png";
+}

@@ -29,27 +29,27 @@
         <div class="panel__heading">
           <div>
             <h2 id="permissionHeading">Host Access</h2>
-            <p>Allow the extension to run only after you grant optional access.</p>
+            <p>Chrome grants access only for sites you add below.</p>
           </div>
-          <strong id="hostAccessStatus">Not granted</strong>
-        </div>
-        <div class="actions">
-          <button id="requestHostAccess" type="button">Request host access</button>
-          <button id="revokeHostAccess" class="button-secondary" type="button">Revoke host access</button>
+          <strong id="hostAccessStatus">No protected sites</strong>
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="protectionHeading">
-        <div class="toggle-row">
+      <section class="panel" aria-labelledby="protectedHeading">
+        <div class="panel__heading">
           <div>
-            <h2 id="protectionHeading">Protection</h2>
-            <p>When enabled, the extension can apply the compatibility protection mode on allowed sites.</p>
+            <h2 id="protectedHeading">Protected Sites</h2>
+            <p>Protection starts after a site is added and Chrome grants that exact origin permission.</p>
           </div>
-          <label class="switch">
-            <input id="enableProtection" type="checkbox" />
-            <span>Enable</span>
-          </label>
         </div>
+        <form id="protectedSiteForm" class="origin-form">
+          <label for="protectedOriginInput">Site origin</label>
+          <div>
+            <input id="protectedOriginInput" type="url" placeholder="https://example.com" autocomplete="off" />
+            <button type="submit">Add</button>
+          </div>
+        </form>
+        <ul id="protectedSiteList" class="origin-list" aria-label="Protected site origins"></ul>
       </section>
 
       <section class="panel" aria-labelledby="exclusionsHeading">
@@ -73,7 +73,7 @@
         <div class="panel__heading">
           <div>
             <h2 id="clearHeading">Local Settings</h2>
-            <p>Clear saved options on this device. Host access is managed separately above.</p>
+            <p>Clear saved options on this device. Site permissions are managed by Protected Sites.</p>
           </div>
           <button id="clearSettings" class="button-danger" type="button">Clear</button>
         </div>

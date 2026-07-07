@@ -1,12 +1,15 @@
 import { syncMainWorldContentScriptRegistration } from "./content-registration";
 import { readStoredPolicy } from "../policy/policy-engine";
-import { POLICY_STORAGE_KEY, REQUIRED_HOST_PERMISSIONS } from "../shared/constants";
+import { POLICY_STORAGE_KEY, SYNC_MESSAGE_TYPE } from "../shared/constants";
 import type { PermissionsApi, ScriptingApi } from "./content-registration";
 import type { StorageArea } from "../shared/storage";
 
 type Listener<T extends (...args: never[]) => void> = {
   addListener(listener: T): void;
 };
+
+type MessageSender = unknown;
+type SendResponse = (response?: { ok: boolean; error?: string }) => void;
 
 export interface ServiceWorkerChromeApi {
   storage: {
@@ -21,6 +24,9 @@ export interface ServiceWorkerChromeApi {
   runtime?: {
     onInstalled?: Listener<() => void>;
     onStartup?: Listener<() => void>;
+    onMessage?: Listener<
+      (message: unknown, sender: MessageSender, sendResponse: SendResponse) => true | void
+    >;
   };
   permissions: PermissionsApi & {
     onAdded?: Listener<(permissions: { origins?: string[] }) => void>;
@@ -31,22 +37,59 @@ export interface ServiceWorkerChromeApi {
 
 declare const chrome: ServiceWorkerChromeApi | undefined;
 
+const syncState = new WeakMap<
+  ServiceWorkerChromeApi,
+  { running: Promise<void> | null; pending: boolean }
+>();
+
+function stateFor(api: ServiceWorkerChromeApi) {
+  let state = syncState.get(api);
+
+  if (!state) {
+    state = { running: null, pending: false };
+    syncState.set(api, state);
+  }
+
+  return state;
+}
+
+async function runLatestSync(api: ServiceWorkerChromeApi): Promise<void> {
+  const state = stateFor(api);
+
+  state.pending = true;
+
+  if (state.running) {
+    return state.running;
+  }
+
+  state.running = (async () => {
+    while (state.pending) {
+      state.pending = false;
+      const policy = await readStoredPolicy(api.storage.local);
+      await syncMainWorldContentScriptRegistration(policy, {
+        permissions: api.permissions,
+        scripting: api.scripting,
+      });
+    }
+  })();
+
+  try {
+    await state.running;
+  } finally {
+    state.running = null;
+  }
+}
+
 export async function syncRegistrationFromStorage(
   api: ServiceWorkerChromeApi,
 ): Promise<void> {
-  const policy = await readStoredPolicy(api.storage.local);
-  await syncMainWorldContentScriptRegistration(policy, {
-    permissions: api.permissions,
-    scripting: api.scripting,
-  });
+  await runLatestSync(api);
 }
 
 function affectsRequiredHostPermissions(permissions: { origins?: string[] }): boolean {
   return (
-    permissions.origins?.some((origin) =>
-      REQUIRED_HOST_PERMISSIONS.includes(
-        origin as (typeof REQUIRED_HOST_PERMISSIONS)[number],
-      ),
+    permissions.origins?.some(
+      (origin) => origin.startsWith("http://") || origin.startsWith("https://"),
     ) ?? false
   );
 }
@@ -62,6 +105,29 @@ export function installServiceWorkerListeners(api: ServiceWorkerChromeApi): void
     if (areaName === "local" && POLICY_STORAGE_KEY in changes) {
       sync();
     }
+  });
+  api.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "type" in message &&
+      message.type === SYNC_MESSAGE_TYPE
+    ) {
+      void syncRegistrationFromStorage(api).then(
+        () => {
+          sendResponse({ ok: true });
+        },
+        (error: unknown) => {
+          sendResponse({
+            ok: false,
+            error: error instanceof Error ? error.message : "Registration sync failed.",
+          });
+        },
+      );
+      return true;
+    }
+
+    return undefined;
   });
   api.permissions.onAdded?.addListener((permissions) => {
     if (affectsRequiredHostPermissions(permissions)) {

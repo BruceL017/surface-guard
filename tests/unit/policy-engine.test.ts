@@ -5,64 +5,98 @@ import {
   evaluatePolicyForUrl,
   isPolicyActive,
   normalizeStoredPolicy,
+  normalizeStoredPolicyWithReason,
 } from "../../src/policy/policy-engine";
+import { originToMatchPattern } from "../../src/policy/origin";
 
 describe("policy engine", () => {
   it("returns Off for unknown or invalid stored policies", () => {
     expect(normalizeStoredPolicy(undefined)).toEqual(OFF_POLICY);
-    expect(normalizeStoredPolicy({ enabled: true })).toEqual(OFF_POLICY);
+    expect(normalizeStoredPolicy({ mode: "per-site" })).toEqual(OFF_POLICY);
+    expect(
+      normalizeStoredPolicy({
+        schemaVersion: 3,
+        excludedOrigins: [],
+        protectedOrigins: [],
+        mode: "per-site",
+      }),
+    ).toEqual(OFF_POLICY);
     expect(
       normalizeStoredPolicy({
         schemaVersion: 2,
-        enabled: true,
-        excludedOrigins: [],
-        mode: "compatibility",
-      }),
-    ).toEqual(OFF_POLICY);
-    expect(
-      normalizeStoredPolicy({
-        schemaVersion: 1,
-        enabled: true,
         excludedOrigins: ["not a url"],
-        mode: "compatibility",
+        protectedOrigins: [],
+        mode: "per-site",
       }),
     ).toEqual(OFF_POLICY);
+  });
+
+  it("reports why invalid stored policies were reset", () => {
+    expect(normalizeStoredPolicyWithReason(undefined)).toEqual({
+      policy: OFF_POLICY,
+      resetReason: "missing-policy",
+    });
+    expect(
+      normalizeStoredPolicyWithReason({
+        schemaVersion: 3,
+        excludedOrigins: [],
+        protectedOrigins: [],
+        mode: "per-site",
+      }),
+    ).toEqual({
+      policy: OFF_POLICY,
+      resetReason: "unsupported-schema",
+    });
+    expect(
+      normalizeStoredPolicyWithReason({
+        schemaVersion: 2,
+        excludedOrigins: ["file:///tmp/page.html"],
+        protectedOrigins: ["https://example.com"],
+        mode: "per-site",
+      }),
+    ).toEqual({
+      policy: OFF_POLICY,
+      resetReason: "invalid-excluded-origin",
+    });
   });
 
   it("normalizes valid policies and preserves exact origins", () => {
     expect(
       normalizeStoredPolicy({
-        schemaVersion: 1,
-        enabled: true,
+        schemaVersion: 2,
         excludedOrigins: [
           "https://Example.COM/path",
           "https://example.com",
           "http://example.com:8080/page",
         ],
-        mode: "compatibility",
+        protectedOrigins: [
+          "https://Protected.example/path",
+          "https://protected.example",
+        ],
+        mode: "per-site",
       }),
     ).toEqual({
-      schemaVersion: 1,
-      enabled: true,
+      schemaVersion: 2,
       excludedOrigins: ["https://example.com", "http://example.com:8080"],
-      mode: "compatibility",
+      protectedOrigins: ["https://protected.example"],
+      mode: "per-site",
     });
   });
 
-  it("only treats enabled compatibility policy as active", () => {
+  it("treats per-site policy with protected origins as active", () => {
     expect(
       isPolicyActive({
-        schemaVersion: 1,
-        enabled: true,
+        schemaVersion: 2,
         excludedOrigins: [],
-        mode: "compatibility",
+        protectedOrigins: ["https://example.com"],
+        mode: "per-site",
       }),
     ).toBe(true);
     expect(
       isPolicyActive({
-        schemaVersion: 1,
-        enabled: true,
+        schemaVersion: 2,
         excludedOrigins: [],
+        protectedOrigins: [],
         mode: "off",
       }),
     ).toBe(false);
@@ -72,10 +106,10 @@ describe("policy engine", () => {
     expect(
       evaluatePolicyForUrl(
         {
-          schemaVersion: 1,
-          enabled: true,
+          schemaVersion: 2,
           excludedOrigins: [],
-          mode: "compatibility",
+          protectedOrigins: ["https://example.com"],
+          mode: "per-site",
         },
         "not a url",
       ),
@@ -84,10 +118,10 @@ describe("policy engine", () => {
 
   it("uses exact origin exclusions instead of eTLD+1 grouping", () => {
     const policy = normalizeStoredPolicy({
-      schemaVersion: 1,
-      enabled: true,
+      schemaVersion: 2,
       excludedOrigins: ["https://a.example.com"],
-      mode: "compatibility",
+      protectedOrigins: ["https://a.example.com"],
+      mode: "per-site",
     });
 
     expect(evaluatePolicyForUrl(policy, "https://a.example.com/page")).toEqual({
@@ -96,9 +130,34 @@ describe("policy engine", () => {
       origin: "https://a.example.com",
     });
     expect(evaluatePolicyForUrl(policy, "https://b.example.com/page")).toEqual({
-      enabled: true,
-      mode: "compatibility",
+      enabled: false,
+      mode: "off",
       origin: "https://b.example.com",
     });
+  });
+
+  it("migrates v1 enabled policy to off so users reselect protected sites", () => {
+    expect(
+      normalizeStoredPolicyWithReason({
+        schemaVersion: 1,
+        enabled: true,
+        excludedOrigins: ["https://excluded.example/path"],
+        mode: "compatibility",
+      }),
+    ).toEqual({
+      policy: {
+        schemaVersion: 2,
+        excludedOrigins: ["https://excluded.example"],
+        protectedOrigins: [],
+        mode: "off",
+      },
+      resetReason: "legacy-enabled-reset",
+    });
+  });
+
+  it("converts origins to concrete content-script match patterns", () => {
+    expect(originToMatchPattern("https://Example.COM/path")).toBe("https://example.com/*");
+    expect(originToMatchPattern("http://localhost:5173/page")).toBe("http://localhost:5173/*");
+    expect(originToMatchPattern("file:///tmp/page.html")).toBeNull();
   });
 });

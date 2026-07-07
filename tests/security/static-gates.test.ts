@@ -77,4 +77,28 @@ describe("source security fixtures", () => {
       "source.network-exfil"
     );
   });
+
+  it("rejects network APIs with variable URLs", () => {
+    expect(ids(scanSourceText(readFixture("bad-network-variable-url.ts"), "bad-network-variable-url.ts"))).toContain(
+      "source.network-exfil"
+    );
+  });
+
+  it("rejects network APIs with constructed URLs", () => {
+    expect(ids(scanSourceText(readFixture("bad-network-new-url.ts"), "bad-network-new-url.ts"))).toContain(
+      "source.network-exfil"
+    );
+  });
+
+  it("rejects network APIs with template URLs", () => {
+    expect(ids(scanSourceText(readFixture("bad-network-template-url.ts"), "bad-network-template-url.ts"))).toContain(
+      "source.network-exfil"
+    );
+  });
+
+  it("rejects XMLHttpRequest.open calls", () => {
+    expect(ids(scanSourceText(readFixture("bad-network-xhr-open.ts"), "bad-network-xhr-open.ts"))).toContain(
+      "source.network-exfil"
+    );
+  });
 });

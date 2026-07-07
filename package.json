@@ -7,12 +7,17 @@
   "packageManager": "pnpm@11.7.0",
   "scripts": {
     "build": "vite build",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
     "test:security": "vitest run tests/security",
     "test:e2e": "pnpm build && playwright test",
     "lab:baseline": "node --experimental-strip-types lab/runner/run-baseline.ts",
     "lab:with-extension": "pnpm build && node --experimental-strip-types lab/runner/run-with-extension.ts",
-    "lab:report": "node --experimental-strip-types lab/report/run-report.ts"
+    "lab:with-fixture": "pnpm build && node --experimental-strip-types lab/runner/run-with-extension.ts --fixture main-world",
+    "lab:report": "node --experimental-strip-types lab/report/run-report.ts",
+    "ci:lab": "node --experimental-strip-types lab/runner/run-baseline.ts --samples 2 --extension-compatible && pnpm build && node --experimental-strip-types lab/runner/run-with-extension.ts --samples 2 --pregrant-host-access && node --experimental-strip-types lab/report/run-report.ts",
+    "ci": "pnpm typecheck && pnpm test:unit && pnpm test:security && pnpm test:e2e && pnpm ci:lab"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",

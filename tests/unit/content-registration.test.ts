@@ -9,10 +9,10 @@ import {
 } from "../../src/background/content-registration";
 
 const activePolicy = {
-  schemaVersion: 1,
-  enabled: true,
-  excludedOrigins: ["https://excluded.example/path"],
-  mode: "compatibility",
+  schemaVersion: 2,
+  protectedOrigins: ["https://protected.example/path"],
+  excludedOrigins: [],
+  mode: "per-site",
 };
 
 function deps(options: {
@@ -41,12 +41,13 @@ describe("dynamic MAIN-world content script registration", () => {
     await syncMainWorldContentScriptRegistration(activePolicy, chrome);
 
     expect(chrome.permissions.contains).toHaveBeenCalledWith({
-      origins: ["http://*/*", "https://*/*"],
+      origins: ["https://protected.example/*"],
     });
     expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith([
       {
         ...MAIN_WORLD_CONTENT_SCRIPT,
-        excludeMatches: ["https://excluded.example/*"],
+        matches: ["https://protected.example/*"],
+        excludeMatches: [],
       },
     ]);
   });
@@ -55,24 +56,49 @@ describe("dynamic MAIN-world content script registration", () => {
     expect(MAIN_WORLD_CONTENT_SCRIPT).toMatchObject({
       id: CONTENT_SCRIPT_ID,
       js: ["content/main-world.js"],
-      matches: ["http://*/*", "https://*/*"],
+      matches: [],
       world: "MAIN",
       runAt: "document_start",
       allFrames: true,
-      matchAboutBlank: false,
-      matchOriginAsFallback: false,
+      matchOriginAsFallback: true,
     });
+  });
+
+  it("repairs registrations that would miss inherited-origin frames", async () => {
+    const chrome = deps({
+      registered: [
+        {
+          ...MAIN_WORLD_CONTENT_SCRIPT,
+          matches: ["https://protected.example/*"],
+          matchOriginAsFallback: false,
+          excludeMatches: [],
+        },
+      ],
+    });
+
+    await syncMainWorldContentScriptRegistration(activePolicy, chrome);
+
+    expect(chrome.scripting.unregisterContentScripts).toHaveBeenCalledWith({
+      ids: [CONTENT_SCRIPT_ID],
+    });
+    expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith([
+      {
+        ...MAIN_WORLD_CONTENT_SCRIPT,
+        matches: ["https://protected.example/*"],
+        excludeMatches: [],
+      },
+    ]);
   });
 
   it("unregisters when disabled", async () => {
     const chrome = deps({
-      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] }],
+      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] }],
     });
 
     await syncMainWorldContentScriptRegistration(
       {
-        schemaVersion: 1,
-        enabled: false,
+        schemaVersion: 2,
+        protectedOrigins: [],
         excludedOrigins: [],
         mode: "off",
       },
@@ -88,7 +114,7 @@ describe("dynamic MAIN-world content script registration", () => {
   it("unregisters when permission is revoked while enabled", async () => {
     const chrome = deps({
       hasPermission: false,
-      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] }],
+      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] }],
     });
 
     await syncMainWorldContentScriptRegistration(activePolicy, chrome);
@@ -98,17 +124,26 @@ describe("dynamic MAIN-world content script registration", () => {
     });
   });
 
-  it("updates excludeMatches when exclusions change", async () => {
+  it("keeps excludeMatches limited to protected origins", async () => {
     const chrome = deps({
-      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] }],
+      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] }],
     });
 
-    await syncMainWorldContentScriptRegistration(activePolicy, chrome);
+    await syncMainWorldContentScriptRegistration(
+      {
+        schemaVersion: 2,
+        protectedOrigins: ["https://protected.example/path"],
+        excludedOrigins: ["https://other.example/path", "https://protected.example/path"],
+        mode: "per-site",
+      },
+      chrome,
+    );
 
     expect(chrome.scripting.updateContentScripts).toHaveBeenCalledWith([
       {
         id: CONTENT_SCRIPT_ID,
-        excludeMatches: ["https://excluded.example/*"],
+        matches: ["https://protected.example/*"],
+        excludeMatches: ["https://protected.example/*"],
       },
     ]);
     expect(chrome.scripting.registerContentScripts).not.toHaveBeenCalled();
@@ -119,7 +154,8 @@ describe("dynamic MAIN-world content script registration", () => {
       registered: [
         {
           ...MAIN_WORLD_CONTENT_SCRIPT,
-          excludeMatches: ["https://excluded.example/*"],
+          matches: ["https://protected.example/*"],
+          excludeMatches: [],
         },
       ],
     });
@@ -134,8 +170,8 @@ describe("dynamic MAIN-world content script registration", () => {
   it("repairs duplicate registrations by unregistering before registering", async () => {
     const chrome = deps({
       registered: [
-        { ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] },
-        { ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] },
+        { ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] },
+        { ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] },
       ],
     });
 
@@ -146,23 +182,24 @@ describe("dynamic MAIN-world content script registration", () => {
     });
     expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith([
       {
-        ...MAIN_WORLD_CONTENT_SCRIPT,
-        excludeMatches: ["https://excluded.example/*"],
+          ...MAIN_WORLD_CONTENT_SCRIPT,
+          matches: ["https://protected.example/*"],
+          excludeMatches: [],
       },
     ]);
   });
 
   it("fails closed for invalid origin entries", async () => {
     const chrome = deps({
-      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] }],
+      registered: [{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: ["https://protected.example/*"], excludeMatches: [] }],
     });
 
     await syncMainWorldContentScriptRegistration(
       {
-        schemaVersion: 1,
-        enabled: true,
+        schemaVersion: 2,
+        protectedOrigins: ["https://protected.example"],
         excludedOrigins: ["not a url"],
-        mode: "compatibility",
+        mode: "per-site",
       },
       chrome,
     );

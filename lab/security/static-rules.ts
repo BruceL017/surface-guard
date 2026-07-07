@@ -153,9 +153,12 @@ export function scanSourceText(text: string, file: string): SecurityFinding[] {
     findings.push(finding("source.console-banner", file, "Fixed console banners are forbidden."));
   }
 
-  if (/\b(?:fetch|navigator\.sendBeacon)\s*\(\s*["']https?:\/\//i.test(text)
-    || /\bnew\s+(?:WebSocket|EventSource)\s*\(\s*["']https?:\/\//i.test(text)
-    || /\bnew\s+XMLHttpRequest\s*\(/i.test(text)) {
+  if (/\b(?:globalThis\.|window\.)?fetch\s*\(/i.test(text)
+    || /\b(?:navigator\.)?sendBeacon\s*\(/i.test(text)
+    || /\bnew\s+(?:WebSocket|EventSource)\s*\(/i.test(text)
+    || /\bnew\s+XMLHttpRequest\s*\(/i.test(text)
+    || /\bXMLHttpRequest\s*\.\s*prototype\s*\.\s*open\s*\(/i.test(text)
+    || /\.\s*open\s*\(\s*["'](?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)["']/i.test(text)) {
     findings.push(finding("source.network-exfil", file, "External network APIs are forbidden in runtime source."));
   }
 

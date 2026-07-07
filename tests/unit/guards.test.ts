@@ -6,11 +6,23 @@ describe("isFingerprintLikeCanvas", () => {
     expect(isFingerprintLikeCanvas({ width: 128, height: 64, visible: true })).toBe(true);
   });
 
-  it("classifies hidden canvases as fingerprint-like", () => {
-    expect(isFingerprintLikeCanvas({ width: 800, height: 300, visible: false })).toBe(true);
+  it("lets visible medium canvases pass through", () => {
+    expect(isFingerprintLikeCanvas({ width: 300, height: 150, visible: true })).toBe(false);
+  });
+
+  it("classifies hidden small canvases as fingerprint-like", () => {
+    expect(isFingerprintLikeCanvas({ width: 128, height: 64, visible: false })).toBe(true);
+  });
+
+  it("lets likely hidden export buffers pass through", () => {
+    expect(isFingerprintLikeCanvas({ width: 800, height: 600, visible: false })).toBe(false);
   });
 
   it("lets large visible canvases pass through", () => {
     expect(isFingerprintLikeCanvas({ width: 800, height: 300, visible: true })).toBe(false);
+  });
+
+  it("classifies off-viewport canvases as fingerprint-like", () => {
+    expect(isFingerprintLikeCanvas({ width: 800, height: 600, visible: false, offViewport: true })).toBe(true);
   });
 });

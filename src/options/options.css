@@ -244,6 +244,10 @@ p {
   background: #dff1e5;
 }
 
+.has-error .state {
+  background: #f8ded9;
+}
+
 @media (max-width: 620px) {
   .page__header,
   .panel__heading,

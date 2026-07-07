@@ -1,17 +1,22 @@
 import { POLICY_STORAGE_KEY } from "../shared/constants";
 import { readStorageValue, type StorageArea } from "../shared/storage";
 import { parseHttpOrigin } from "./origin";
-import type { PolicyDecision, StoredPolicy } from "./policy-types";
+import type {
+  NormalizedStoredPolicy,
+  PolicyDecision,
+  PolicyResetReason,
+  StoredPolicy,
+} from "./policy-types";
 
 export const OFF_POLICY: StoredPolicy = {
-  schemaVersion: 1,
-  enabled: false,
+  schemaVersion: 2,
   excludedOrigins: [],
+  protectedOrigins: [],
   mode: "off",
 };
 
 function offPolicy(): StoredPolicy {
-  return { ...OFF_POLICY, excludedOrigins: [] };
+  return { ...OFF_POLICY, excludedOrigins: [], protectedOrigins: [] };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -19,49 +24,67 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isProtectionMode(value: unknown): value is StoredPolicy["mode"] {
-  return value === "off" || value === "compatibility";
+  return value === "off" || value === "per-site" || value === "global-research";
 }
 
 export function normalizeStoredPolicy(value: unknown): StoredPolicy {
+  return normalizeStoredPolicyWithReason(value).policy;
+}
+
+function reset(resetReason: PolicyResetReason): NormalizedStoredPolicy {
+  return { policy: offPolicy(), resetReason };
+}
+
+export function normalizeStoredPolicyWithReason(
+  value: unknown,
+): NormalizedStoredPolicy {
   if (!isRecord(value)) {
-    return offPolicy();
+    return reset("missing-policy");
   }
 
-  if (
-    value.schemaVersion !== 1 ||
-    typeof value.enabled !== "boolean" ||
-    !Array.isArray(value.excludedOrigins) ||
-    !isProtectionMode(value.mode)
-  ) {
-    return offPolicy();
+  if (value.schemaVersion === 1) {
+    return normalizeLegacyPolicy(value);
   }
 
-  const excludedOrigins = new Set<string>();
+  if (value.schemaVersion !== 2) {
+    return reset("unsupported-schema");
+  }
 
-  for (const excludedOrigin of value.excludedOrigins) {
-    if (typeof excludedOrigin !== "string") {
-      return offPolicy();
-    }
+  if (!Array.isArray(value.excludedOrigins)) {
+    return reset("invalid-excluded-origins");
+  }
 
-    const origin = parseHttpOrigin(excludedOrigin);
+  if (!Array.isArray(value.protectedOrigins)) {
+    return reset("invalid-protected-origins");
+  }
 
-    if (origin === null) {
-      return offPolicy();
-    }
+  if (!isProtectionMode(value.mode)) {
+    return reset("invalid-mode");
+  }
 
-    excludedOrigins.add(origin);
+  const excludedOrigins = normalizeOriginList(value.excludedOrigins);
+  if (!excludedOrigins.ok) {
+    return reset("invalid-excluded-origin");
+  }
+
+  const protectedOrigins = normalizeOriginList(value.protectedOrigins);
+  if (!protectedOrigins.ok) {
+    return reset("invalid-protected-origin");
   }
 
   return {
-    schemaVersion: 1,
-    enabled: value.enabled,
-    excludedOrigins: [...excludedOrigins],
-    mode: value.mode,
+    policy: {
+      schemaVersion: 2,
+      excludedOrigins: excludedOrigins.origins,
+      protectedOrigins: protectedOrigins.origins,
+      mode: value.mode,
+    },
+    resetReason: null,
   };
 }
 
 export function isPolicyActive(policy: StoredPolicy): boolean {
-  return policy.enabled && policy.mode === "compatibility";
+  return policy.mode === "per-site" && policy.protectedOrigins.length > 0;
 }
 
 export function evaluatePolicyForUrl(
@@ -75,6 +98,10 @@ export function evaluatePolicyForUrl(
     return { enabled: false, mode: "off", origin };
   }
 
+  if (!policy.protectedOrigins.includes(origin)) {
+    return { enabled: false, mode: "off", origin };
+  }
+
   if (policy.excludedOrigins.includes(origin)) {
     return { enabled: false, mode: "off", origin };
   }
@@ -82,13 +109,73 @@ export function evaluatePolicyForUrl(
   return { enabled: true, mode: policy.mode, origin };
 }
 
+function normalizeLegacyPolicy(value: Record<string, unknown>): NormalizedStoredPolicy {
+  if (typeof value.enabled !== "boolean") {
+    return reset("invalid-enabled");
+  }
+
+  if (!Array.isArray(value.excludedOrigins)) {
+    return reset("invalid-excluded-origins");
+  }
+
+  const excludedOrigins = normalizeOriginList(value.excludedOrigins);
+  if (!excludedOrigins.ok) {
+    return reset("invalid-excluded-origin");
+  }
+
+  const policy = {
+    ...offPolicy(),
+    excludedOrigins: excludedOrigins.origins,
+  };
+
+  return {
+    policy,
+    resetReason: value.enabled ? "legacy-enabled-reset" : "legacy-policy-migrated",
+  };
+}
+
+function normalizeOriginList(value: unknown[]): { ok: true; origins: string[] } | { ok: false } {
+  const origins = new Set<string>();
+
+  for (const entry of value) {
+    if (typeof entry !== "string") {
+      return { ok: false };
+    }
+
+    const origin = parseHttpOrigin(entry);
+    if (origin === null) {
+      return { ok: false };
+    }
+
+    origins.add(origin);
+  }
+
+  return { ok: true, origins: [...origins] };
+}
+
 export async function readStoredPolicy(
   storage: StorageArea,
 ): Promise<StoredPolicy> {
+  return (await readStoredPolicyWithNormalization(storage)).policy;
+}
+
+export async function readStoredPolicyWithNormalization(
+  storage: StorageArea,
+): Promise<NormalizedStoredPolicy> {
   try {
     const value = await readStorageValue<unknown>(storage, POLICY_STORAGE_KEY);
-    return normalizeStoredPolicy(value);
+    const normalized = normalizeStoredPolicyWithReason(value);
+
+    if (normalized.resetReason !== null) {
+      try {
+        await storage.set?.({ [POLICY_STORAGE_KEY]: normalized.policy });
+      } catch {
+        return normalized;
+      }
+    }
+
+    return normalized;
   } catch {
-    return offPolicy();
+    return { policy: offPolicy(), resetReason: "storage-read-error" };
   }
 }

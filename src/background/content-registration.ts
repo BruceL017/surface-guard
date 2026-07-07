@@ -1,5 +1,4 @@
-import { REQUIRED_HOST_PERMISSIONS } from "../shared/constants";
-import { isPolicyActive, normalizeStoredPolicy } from "../policy/policy-engine";
+import { normalizeStoredPolicy } from "../policy/policy-engine";
 import { originToMatchPattern } from "../policy/origin";
 
 export const CONTENT_SCRIPT_ID = "surface-guard-main-world";
@@ -12,7 +11,6 @@ export interface RegisteredContentScript {
   world?: "MAIN" | "ISOLATED" | string;
   runAt?: "document_start" | "document_end" | "document_idle" | string;
   allFrames?: boolean;
-  matchAboutBlank?: boolean;
   matchOriginAsFallback?: boolean;
 }
 
@@ -37,12 +35,11 @@ export interface ContentRegistrationDependencies {
 export const MAIN_WORLD_CONTENT_SCRIPT: RegisteredContentScript = {
   id: CONTENT_SCRIPT_ID,
   js: ["content/main-world.js"],
-  matches: ["http://*/*", "https://*/*"],
+  matches: [],
   world: "MAIN",
   runAt: "document_start",
   allFrames: true,
-  matchAboutBlank: false,
-  matchOriginAsFallback: false,
+  matchOriginAsFallback: true,
 };
 
 function sorted(values: string[] | undefined): string[] {
@@ -65,11 +62,9 @@ function hasRequiredRegistrationSettings(
   return (
     registered.id === MAIN_WORLD_CONTENT_SCRIPT.id &&
     sameStringArray(registered.js, MAIN_WORLD_CONTENT_SCRIPT.js) &&
-    sameStringArray(registered.matches, MAIN_WORLD_CONTENT_SCRIPT.matches) &&
     registered.world === MAIN_WORLD_CONTENT_SCRIPT.world &&
     registered.runAt === MAIN_WORLD_CONTENT_SCRIPT.runAt &&
     registered.allFrames === MAIN_WORLD_CONTENT_SCRIPT.allFrames &&
-    registered.matchAboutBlank === MAIN_WORLD_CONTENT_SCRIPT.matchAboutBlank &&
     registered.matchOriginAsFallback ===
       MAIN_WORLD_CONTENT_SCRIPT.matchOriginAsFallback
   );
@@ -82,10 +77,15 @@ function isDuplicateRegistrationError(error: unknown): boolean {
   );
 }
 
-function buildExcludeMatches(excludedOrigins: string[]): string[] | null {
+function buildExcludeMatches(excludedOrigins: string[], protectedOrigins: string[]): string[] | null {
   const excludeMatches: string[] = [];
+  const protectedOriginSet = new Set(protectedOrigins);
 
   for (const excludedOrigin of excludedOrigins) {
+    if (!protectedOriginSet.has(excludedOrigin)) {
+      continue;
+    }
+
     const matchPattern = originToMatchPattern(excludedOrigin);
 
     if (matchPattern === null) {
@@ -96,6 +96,22 @@ function buildExcludeMatches(excludedOrigins: string[]): string[] | null {
   }
 
   return [...new Set(excludeMatches)].sort();
+}
+
+function buildProtectedMatches(protectedOrigins: string[]): string[] | null {
+  const matches: string[] = [];
+
+  for (const protectedOrigin of protectedOrigins) {
+    const matchPattern = originToMatchPattern(protectedOrigin);
+
+    if (matchPattern === null) {
+      return null;
+    }
+
+    matches.push(matchPattern);
+  }
+
+  return [...new Set(matches)].sort();
 }
 
 async function unregisterIfRegistered(
@@ -135,21 +151,25 @@ export async function syncMainWorldContentScriptRegistration(
       ids: [CONTENT_SCRIPT_ID],
     });
 
-  if (!isPolicyActive(policy)) {
+  if (policy.mode !== "per-site" || policy.protectedOrigins.length === 0) {
     await unregisterIfRegistered(dependencies.scripting, registeredScripts);
     return;
   }
 
-  const hasPermission = await dependencies.permissions.contains({
-    origins: [...REQUIRED_HOST_PERMISSIONS],
-  });
+  const matches = buildProtectedMatches(policy.protectedOrigins);
+  if (matches === null) {
+    await unregisterIfRegistered(dependencies.scripting, registeredScripts);
+    return;
+  }
+
+  const hasPermission = await dependencies.permissions.contains({ origins: matches });
 
   if (!hasPermission) {
     await unregisterIfRegistered(dependencies.scripting, registeredScripts);
     return;
   }
 
-  const excludeMatches = buildExcludeMatches(policy.excludedOrigins);
+  const excludeMatches = buildExcludeMatches(policy.excludedOrigins, policy.protectedOrigins);
 
   if (excludeMatches === null) {
     await unregisterIfRegistered(dependencies.scripting, registeredScripts);
@@ -158,6 +178,7 @@ export async function syncMainWorldContentScriptRegistration(
 
   const desiredContentScript = {
     ...MAIN_WORLD_CONTENT_SCRIPT,
+    matches,
     excludeMatches,
   };
 
@@ -184,9 +205,12 @@ export async function syncMainWorldContentScriptRegistration(
     return;
   }
 
-  if (!sameStringArray(registeredScript.excludeMatches, excludeMatches)) {
+  if (
+    !sameStringArray(registeredScript.matches, matches) ||
+    !sameStringArray(registeredScript.excludeMatches, excludeMatches)
+  ) {
     await dependencies.scripting.updateContentScripts([
-      { id: CONTENT_SCRIPT_ID, excludeMatches },
+      { id: CONTENT_SCRIPT_ID, matches, excludeMatches },
     ]);
   }
 }

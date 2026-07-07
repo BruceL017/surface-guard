@@ -52,6 +52,65 @@ describe("lab report diff", () => {
       })
     );
   });
+
+  it("fails before comparing incompatible run metadata", () => {
+    const baseline = runFile("baseline");
+    const withExtension = runFile("with-extension", { mainChanged: true });
+    withExtension.metadata.origin = "http://127.0.0.1:9999";
+    withExtension.metadata.browserVersion = "chromium-other";
+    withExtension.metadata.sampleCount = 1;
+
+    const report = buildLabReport(baseline, withExtension);
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          notes: expect.stringContaining("metadata origin mismatch")
+        }),
+        expect.objectContaining({
+          notes: expect.stringContaining("metadata browserVersion mismatch")
+        }),
+        expect.objectContaining({
+          notes: expect.stringContaining("metadata sampleCount mismatch")
+        })
+      ])
+    );
+  });
+
+  it("fails when the baseline and with-extension probe sets differ", () => {
+    const withExtension = runFile("with-extension", { mainChanged: true });
+    withExtension.samples = withExtension.samples.filter((sample) => sample.probe !== "webgl.readPixels.small");
+
+    const report = buildLabReport(runFile("baseline"), withExtension);
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          notes: expect.stringContaining("metadata probe set mismatch")
+        })
+      ])
+    );
+  });
+
+  it("fails when actual samples do not match metadata sampleCount", () => {
+    const baseline = runFile("baseline");
+    baseline.samples = baseline.samples.filter(
+      (sample, index) => !(sample.probe === "canvas.toDataURL.small" && sample.world === "main" && index % 2 === 0)
+    );
+
+    const report = buildLabReport(baseline, runFile("with-extension", { mainChanged: true }));
+
+    expect(report.status).toBe("fail");
+    expect(report.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          notes: expect.stringContaining("baseline sampleCount mismatch for canvas:canvas.toDataURL.small:main")
+        })
+      ])
+    );
+  });
 });
 
 function runFile(

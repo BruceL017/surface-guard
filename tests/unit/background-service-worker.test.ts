@@ -7,6 +7,22 @@ import {
   type ServiceWorkerChromeApi,
 } from "../../src/background/service-worker";
 import { MAIN_WORLD_CONTENT_SCRIPT } from "../../src/background/content-registration";
+import type { StoredPolicy } from "../../src/policy/policy-types";
+
+const protectedOrigin = "https://protected.example";
+const protectedMatch = "https://protected.example/*";
+const activePolicy: StoredPolicy = {
+  schemaVersion: 2,
+  excludedOrigins: [],
+  protectedOrigins: [protectedOrigin],
+  mode: "per-site",
+};
+const offPolicy: StoredPolicy = {
+  schemaVersion: 2,
+  excludedOrigins: [],
+  protectedOrigins: [],
+  mode: "off",
+};
 
 function createEvent<T extends (...args: never[]) => void>() {
   const listeners: T[] = [];
@@ -37,6 +53,8 @@ function chromeApi(policy: unknown): ServiceWorkerChromeApi {
     >();
   const onRemoved =
     createEvent<(permissions: { origins?: string[] }) => void>();
+  const onAdded =
+    createEvent<(permissions: { origins?: string[] }) => void>();
 
   return {
     storage: {
@@ -51,6 +69,7 @@ function chromeApi(policy: unknown): ServiceWorkerChromeApi {
     },
     permissions: {
       contains: vi.fn().mockResolvedValue(true),
+      onAdded: onAdded.event,
       onRemoved: onRemoved.event,
     },
     scripting: {
@@ -62,33 +81,103 @@ function chromeApi(policy: unknown): ServiceWorkerChromeApi {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((innerResolve) => {
+    resolve = innerResolve;
+  });
+
+  return { promise, resolve };
+}
+
+async function flushAsyncWork(): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 describe("background service worker registration sync", () => {
   it("reads policy from storage.local and syncs dynamic registration", async () => {
     const chrome = chromeApi({
-      schemaVersion: 1,
-      enabled: true,
-      excludedOrigins: [],
-      mode: "compatibility",
+      ...activePolicy,
     });
 
     await syncRegistrationFromStorage(chrome);
 
     expect(chrome.storage.local.get).toHaveBeenCalledWith(POLICY_STORAGE_KEY);
     expect(chrome.scripting.registerContentScripts).toHaveBeenCalledWith([
-      { ...MAIN_WORLD_CONTENT_SCRIPT, excludeMatches: [] },
+      { ...MAIN_WORLD_CONTENT_SCRIPT, matches: [protectedMatch], excludeMatches: [] },
     ]);
   });
 
   it("syncs again after policy storage changes", () => {
-    const chrome = chromeApi({
-      schemaVersion: 1,
-      enabled: false,
-      excludedOrigins: [],
-      mode: "off",
-    });
+    const chrome = chromeApi(offPolicy);
 
     installServiceWorkerListeners(chrome);
 
     expect(chrome.storage.onChanged?.addListener).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs when any optional http or https origin permission changes", async () => {
+    const chrome = chromeApi({
+      ...activePolicy,
+    });
+    const onAdded = createEvent<(permissions: { origins?: string[] }) => void>();
+    const onRemoved =
+      createEvent<(permissions: { origins?: string[] }) => void>();
+    chrome.permissions.onAdded = onAdded.event;
+    chrome.permissions.onRemoved = onRemoved.event;
+
+    installServiceWorkerListeners(chrome);
+
+    onAdded.emit({ origins: ["https://example.com/*"] });
+    onRemoved.emit({ origins: ["http://localhost:3000/*"] });
+    onRemoved.emit({ origins: ["file:///tmp/*"] });
+    await flushAsyncWork();
+
+    expect(chrome.storage.local.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("serializes registration sync and lets the latest storage state win", async () => {
+    const firstGet = deferred<Record<string, unknown>>();
+    const firstRegistration = deferred<void>();
+    const chrome = chromeApi({
+      ...activePolicy,
+    });
+
+    chrome.storage.local.get = vi
+      .fn()
+      .mockReturnValueOnce(firstGet.promise)
+      .mockResolvedValueOnce({
+        [POLICY_STORAGE_KEY]: {
+          ...offPolicy,
+        },
+      });
+    chrome.scripting.registerContentScripts = vi
+      .fn()
+      .mockReturnValueOnce(firstRegistration.promise);
+    chrome.scripting.getRegisteredContentScripts = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ ...MAIN_WORLD_CONTENT_SCRIPT, matches: [protectedMatch], excludeMatches: [] }]);
+
+    const firstSync = syncRegistrationFromStorage(chrome);
+    const secondSync = syncRegistrationFromStorage(chrome);
+
+    firstGet.resolve({
+      [POLICY_STORAGE_KEY]: {
+        ...activePolicy,
+      },
+    });
+    await Promise.resolve();
+    expect(chrome.storage.local.get).toHaveBeenCalledTimes(1);
+
+    firstRegistration.resolve();
+    await Promise.all([firstSync, secondSync]);
+
+    expect(chrome.storage.local.get).toHaveBeenCalledTimes(2);
+    expect(chrome.scripting.unregisterContentScripts).toHaveBeenCalledWith({
+      ids: ["surface-guard-main-world"],
+    });
   });
 });

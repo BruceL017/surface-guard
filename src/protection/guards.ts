@@ -2,20 +2,32 @@ export interface CanvasGuardInput {
   width: number;
   height: number;
   visible: boolean;
+  offViewport?: boolean;
 }
 
-const MIN_USER_FACING_WIDTH = 300;
-const MIN_USER_FACING_HEIGHT = 150;
-const MIN_USER_FACING_AREA = MIN_USER_FACING_WIDTH * MIN_USER_FACING_HEIGHT;
+const MIN_FINGERPRINT_AREA = 16_384;
+const MIN_EXPORT_BUFFER_WIDTH = 256;
+const MIN_EXPORT_BUFFER_HEIGHT = 256;
+const MIN_EXPORT_BUFFER_AREA = MIN_EXPORT_BUFFER_WIDTH * MIN_EXPORT_BUFFER_HEIGHT;
 
 export function isFingerprintLikeCanvas(input: CanvasGuardInput): boolean {
-  if (!input.visible) {
-    return true;
-  }
-
   if (input.width <= 0 || input.height <= 0) {
     return true;
   }
 
-  return input.width * input.height < MIN_USER_FACING_AREA;
+  if (input.offViewport) {
+    return true;
+  }
+
+  const area = input.width * input.height;
+
+  if (!input.visible) {
+    return !isLikelyExportBuffer(input.width, input.height, area);
+  }
+
+  return area <= MIN_FINGERPRINT_AREA;
+}
+
+function isLikelyExportBuffer(width: number, height: number, area: number): boolean {
+  return width >= MIN_EXPORT_BUFFER_WIDTH && height >= MIN_EXPORT_BUFFER_HEIGHT && area >= MIN_EXPORT_BUFFER_AREA;
 }

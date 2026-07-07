@@ -3,9 +3,9 @@ import { installWebGLProtection } from "../protection/webgl";
 
 type ProtectionInstaller = () => void;
 
-const installMarker = "__surfaceGuardMainWorldInstalled__";
 const installers: ProtectionInstaller[] = [];
 const completedInstallers = new WeakSet<ProtectionInstaller>();
+let installed = false;
 
 export function registerMainWorldProtection(installer: ProtectionInstaller): void {
   installers.push(installer);
@@ -20,12 +20,7 @@ export function installMainWorldProtections(): void {
     return;
   }
 
-  Object.defineProperty(globalThis, installMarker, {
-    configurable: false,
-    enumerable: false,
-    writable: false,
-    value: true
-  });
+  installed = true;
 
   installCanvasProtection();
   installWebGLProtection();
@@ -36,7 +31,7 @@ export function installMainWorldProtections(): void {
 }
 
 function isMainWorldInstalled(): boolean {
-  return Boolean((globalThis as Record<string, unknown>)[installMarker]);
+  return installed;
 }
 
 function runInstaller(installer: ProtectionInstaller): void {
